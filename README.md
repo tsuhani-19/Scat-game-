@@ -1,0 +1,83 @@
+# Horn OK Skate
+
+A free browser game: skateboard into oncoming traffic on six different roads. Built with Next.js and three.js.
+
+## Run it
+
+```bash
+npm install
+npm run dev     # http://localhost:3000
+npm test        # checks that every stretch of traffic can be survived
+npm run build   # writes a static site to out/
+```
+
+`out/` is plain files, so any static host can serve it.
+
+## How to play
+
+| | Keyboard | Touch |
+|---|---|---|
+| Move, and turn at corners | ← → or A D | Swipe left or right |
+| Push to go faster | ↑ or W, tap or hold | Tap |
+| Brake | ↓ or S, hold | Swipe down and hold |
+| Jump | Space | Swipe up |
+| Trick | Space again in the air | Tap in the air |
+| Turbo | Shift | Lightning button |
+| Pause | P or Esc | Pause button |
+| Sound | M | Sound button |
+
+- Each push adds speed, up to 50% more than the road's own speed. It fades slowly if you stop pushing. Going faster
+  earns more points.
+- Every road has sharp corners. When the sign appears, steer the way it points. Miss it and you hit the kerb, which
+  costs your speed and your points multiplier.
+- Vehicles fill the three lanes. The gaps between lanes stay open, except for scooters.
+- Pass between two vehicles for "Squeezed through", or dodge at the last moment for "Close one". Each one raises your points multiplier, up to ×5.
+- Jump potholes and speed breakers. Cones and red-and-white stakes mark them.
+- Coins, close calls, clean turns, tricks and ramps fill the turbo, and a lightning bolt fills it at once. Turbo adds another
+  75% and shoves traffic aside.
+- Ramps throw you over the traffic. Kickflips, shove-its and spins earn points.
+- There are 20 goals, done one at a time.
+- A helmet saves you from one crash. A magnet pulls in coins.
+
+## Roads
+
+| Road | What is different |
+|---|---|
+| Sheher | City street with buses, trucks, autos and taxis |
+| Pahadi Rasta | Mountain road that winds, climbs and drops between sharp corners. Fallen rocks and trees |
+| Barf | Snow and ice. Moving sideways takes longer |
+| Registan | Fastest road. Camel carts, and dust storms that cut how far you can see |
+| Samundar | Beach road with the busiest gaps |
+| Raat | City at night in the rain, lit by headlights |
+
+Each road keeps its own best score.
+
+To add one, describe it in `game/maps.ts`, build its scenery in `game/street.ts`, choose what you jump over in
+`game/props.ts`, and draw its disc in `components/RoadPicker.tsx`. `npm test` covers it if you add it to a
+`game/survive-*.test.ts` slice.
+
+## Where things are
+
+- `game/maps.ts`: the six roads, with their speed, traffic mix, bends, light and weather.
+- `game/planner.ts`: what traffic comes and when. The rules that keep it fair are here.
+- `game/skaters.ts`: who you can play as. `game/skater.ts` poses their joints every frame, and
+  `game/board.ts` builds the skateboard.
+- `game/course.ts`: where the road bends and climbs. `game/build.ts` has the shader that bends the picture to match. The
+  game itself runs on a straight road.
+- `game/assets.ts`: loads the models and photographs in `public/`, and frees them when you change road.
+- `game/human.ts`: skin, hair, cloth and faces: the shading that makes the skaters look real, and their blinks and glances.
+- `game/goals.ts`: the goals.
+- `game/engine.ts`: the game loop, collisions, scoring and camera.
+- `game/vehicles.ts`, `street.ts`, `props.ts`: vehicles, scenery and things on the road. `game/scenery.ts` repeats scenery
+  along the road, and `game/sky.ts` hangs the photographed skies.
+- `game/audio.ts`: synthesised sounds.
+- `components/SkateGame.tsx`: menus, score display and controls.
+
+## Credits
+
+The vehicles, buildings and some props are Creative Commons Attribution models, so **`public/credits.txt` must stay with the
+game**. It names every author, and the start screen links to it. Skies, ground textures and plants are public domain, from
+[Poly Haven](https://polyhaven.com).
+
+The skaters are from the [Microsoft Rocketbox Avatar Library](https://github.com/microsoft/Microsoft-Rocketbox), used
+under the MIT licence. Keep `public/skaters/LICENSE.txt` with them.

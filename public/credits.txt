@@ -1,0 +1,86 @@
+Horn OK Skate: credits for the 3D models, photographs and textures
+===================================================================
+
+Models under Creative Commons Attribution 4.0
+(https://creativecommons.org/licenses/by/4.0/)
+
+These were changed for the game: made lighter, resized, turned, and in some
+cases recoloured. Keep this list with the game wherever it is published.
+
+"Autorickshaw1" by IanWhittaker
+  https://sketchfab.com/models/51e82b5a013e4eb182a5ba69cef13b5a
+"Asian Build3 of personal project "Asian street"" by Eugen S.
+  https://sketchfab.com/models/d32bf4e8937e428cb1cf9a94c4808e6c
+"Low Poly Wood Cabin" by somni
+  https://sketchfab.com/models/9cf56ec5285244fa91541df5341f839b
+"Desert house 01 FREE" by filthycent
+  https://sketchfab.com/models/2f7b88bbcf1b454cad2c3e9dbc9dd18e
+"Desert House" by Avgust9
+  https://sketchfab.com/models/dfd9dd93d3ed4e8eae1b1b4c2659857e
+"LOW POLY - SOVIET  APARTMENT BUILDING 8K" by Colin.Greenall
+  https://sketchfab.com/models/05229ac1d1f94e6c8cacaad91110c602
+"Gerezani fort, Kilwa Kisiwani, Tanzania" by PolarNick239
+  https://sketchfab.com/models/c253ff6e69074525839e0b9e7ebe05a8
+"Buildings Front" by Zambur
+  https://sketchfab.com/models/75876ad5f6bf4a30baa71673c303213d
+"House" by SpatialNeglect
+  https://sketchfab.com/models/e70c4aebc911429ba9a894b38146892c
+"Mud Hut" by rhcreations
+  https://sketchfab.com/models/033e9356487346dabbf2ac61134bf236
+"Hut with Thatched Pointed Roof" by rhcreations
+  https://sketchfab.com/models/f1bfdb0889564acd837bc95e8472c70b
+"Shanty | Mansion | Wooden" by YadroGames
+  https://sketchfab.com/models/cf93dfd6da1640f08ebe051ba280426d
+"317 Washington Street" by hamma085
+  https://sketchfab.com/models/1c16cac26e2b484387ac1311e0f5b57e
+"Derelict Building" by CN Entertainment
+  https://sketchfab.com/models/d8c2ce370c4d43c5956a716b48c0fbab
+"Shanty | House | Building | Enterable" by YadroGames
+  https://sketchfab.com/models/64f09376d1a44ffd8716d7cc5f28db9c
+"old building" by Helindu
+  https://sketchfab.com/models/5a5defb86867408883f83e99c53f2a01
+"Urban Building" by Sousinho
+  https://sketchfab.com/models/1704ecbc09a24f358332fd358c818d18
+"Generic Town Bus" by own.guest
+  https://sketchfab.com/models/14fe03d792914d51b6c6250b393c44fd
+"City Bus" by PolyLabs
+  https://sketchfab.com/models/dd99ebfc07e54d4fa674fd07b4bbef92
+"Etalon A079 bus low poly easy stylised" by Vanya Dzhus
+  https://sketchfab.com/models/a1a4bc64ec224ba18208829f36a8d47d
+"camel" by omarme37
+  https://sketchfab.com/models/44ef2ea4b50a49e395e5e3ebbdc99f98
+"煎饼车/Gerobak Lumpia" by billionlioe
+  https://sketchfab.com/models/bca4551289cb456dbf2de4ed91e4acfc
+"Milano '95 - Low poly model" by Daniel Zhabotinsky
+  https://sketchfab.com/models/122a22d210234596ad23623588d0d166
+"Ace '11 - Low Poly model" by Daniel Zhabotinsky
+  https://sketchfab.com/models/055ff8a21b8d4d279debca089e2fafcd
+"Jeep Rubicon" by Armawiz
+  https://sketchfab.com/models/178f22467bae4c729bdcc15dbc7e445d
+"Longboard" by Nikita Kravchenko
+  https://sketchfab.com/models/901b0f9372e043889671d4c6f6a967ac
+"BrokenUtilityPole" by HippoStance
+  https://sketchfab.com/models/8347036f1340469f861b8a5e5f9a4eb1
+"Toyota Corola" by danieljorge435
+  https://sketchfab.com/models/aab1b90a73f7416890c31a8927cc5038
+"2015 Hyundai Tucson" by razor24
+  https://sketchfab.com/models/7674a3bd168a451daf73fc0a33d39589
+"Hindustan Ambassador" by rSquare
+  https://sketchfab.com/models/a84ef7126b2b43adb7b4b28a4d42e5fb
+"Tractor" by le0tard
+  https://sketchfab.com/models/278fc1e0516c401eba358d3aa2e55635
+"TATA 2515" by danieljorge435
+  https://sketchfab.com/models/be4e08a68a0441f8a41619c3abd73a3a
+"Vespa px125" by alban
+  https://sketchfab.com/models/d8d0022e70d048b4a87f7248655f73bf
+"3December 2021 - Scooter" by Jack Kelly
+  https://sketchfab.com/models/39b7d1dd59434817aaab9f72b358d061
+"Coconut Palm" by evolveduk
+  https://sketchfab.com/models/26e787f2ff2e4c0fb004c3b0210805a3
+
+Public domain (CC0) from Poly Haven, https://polyhaven.com
+  Skies, ground and wall textures, trees, shrubs, rocks, cliffs, the fallen
+  tree and the concrete road barriers.
+
+People
+  Microsoft Rocketbox avatars, MIT licence. See /skaters/LICENSE.txt
