@@ -5,7 +5,7 @@ import type { GameMap, MapId } from "./maps.ts";
 import { SLOT_WIDTH, type Corner } from "./planner.ts";
 import { Batch, LOOP, cardSkin, land, lumps, pieces, skins, type Skin, type Spot } from "./scenery.ts";
 
-const EDGE = SLOT_WIDTH * 3.4;
+export const EDGE = SLOT_WIDTH * 3.4;
 /** The painted road repeats after this many metres. */
 const ROAD_TILE = 20;
 

@@ -1,5 +1,7 @@
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { clone } from "three/addons/utils/SkeletonUtils.js";
+import { BASE } from "./base.ts";
 import { DECK, buildBoard } from "./board.ts";
 import { Face, blow, humanise, looseHair } from "./human.ts";
 import type { Person, SkaterId } from "./skaters.ts";
@@ -134,7 +136,8 @@ export class Skater {
   private readonly q = new THREE.Quaternion();
   private readonly v = new THREE.Vector3();
 
-  constructor() {
+  /** `guest` is another player: drawn a little more simply, and the wind on this player is not theirs. */
+  constructor(private readonly guest = false) {
     this.root.add(this.rig);
     this.rig.add(this.turn, this.deck);
     this.tail.position.set(0, 0.03, 0.4);
@@ -146,7 +149,7 @@ export class Skater {
     this.wanted = person.id;
     let loading = this.bodies.get(person.id);
     if (!loading) {
-      loading = loadBody(person);
+      loading = loadBody(person, this.guest);
       this.bodies.set(person.id, loading);
       // Let a failed download be tried again.
       loading.catch(() => this.bodies.delete(person.id));
@@ -178,6 +181,12 @@ export class Skater {
     this.grip = 0;
     this.root.visible = true;
     this.setHelmet(false);
+  }
+
+  /** Frees what belongs to this rider alone. Models are shared. */
+  dispose() {
+    this.root.removeFromParent();
+    this.root.traverse((o) => { if (o instanceof THREE.SkinnedMesh) o.skeleton.dispose(); });
   }
 
   /** World position of the tail of the board, for sparks. */
@@ -304,7 +313,7 @@ export class Skater {
     const { model, board, legs, arms } = this.body;
     const { turbo, flight, carve, brake } = m;
     this.clock += dt;
-    blow(dt, m.wind);
+    if (!this.guest) blow(dt, m.wind);
     this.body.face.update(dt, Math.min(1, m.push > 0 ? 0.5 : 0) + turbo * 0.6 + m.air * 0.5 + Math.abs(m.slide) * 0.6, -m.lateral - carve * 0.5);
     const flying = m.air > 0 || flight > 0;
     const tuck = Math.min(1, m.air * 1.6);
@@ -533,11 +542,22 @@ const LOOSE: Record<SkaterId, { hair: number; loose: [number, number] }> = {
   kabir: { hair: 0, loose: [12, 62] },
 };
 
-async function loadBody(person: Person): Promise<Body> {
-  const [{ scene }, board] = await Promise.all([
-    new GLTFLoader().loadAsync(`/skaters/${person.id}.glb`),
-    buildBoard(),
-  ]);
+/** People as downloaded, at rest. Everyone riding as the same person shares one. */
+const people = new Map<SkaterId, Promise<THREE.Group>>();
+function loadPerson(id: SkaterId) {
+  let loading = people.get(id);
+  if (!loading) {
+    loading = new GLTFLoader().loadAsync(`${BASE}/skaters/${id}.glb`).then(({ scene }) => scene);
+    people.set(id, loading);
+    // Let a failed download be tried again.
+    loading.catch(() => people.delete(id));
+  }
+  return loading;
+}
+
+async function loadBody(person: Person, guest: boolean): Promise<Body> {
+  const [original, board] = await Promise.all([loadPerson(person.id), buildBoard()]);
+  const scene = clone(original);
   scene.updateMatrixWorld(true);
   const curls: [THREE.Object3D, THREE.Quaternion][] = [];
   scene.traverse((o) => {
@@ -622,15 +642,15 @@ async function loadBody(person: Person): Promise<Body> {
 
   const face = new Face(scene);
   let hair: THREE.Object3D = new THREE.Group();
-  const people: THREE.SkinnedMesh[] = [];
-  scene.traverse((o) => { if (o instanceof THREE.SkinnedMesh) people.push(o); });
-  for (const mesh of people) {
+  const skins: THREE.SkinnedMesh[] = [];
+  scene.traverse((o) => { if (o instanceof THREE.SkinnedMesh) skins.push(o); });
+  for (const mesh of skins) {
     // The same places in the model's own axes, where z is up and the face looks towards -y.
     const joint = mesh.skeleton.bones.indexOf(bones.Head.bone as THREE.Bone);
     const own = new THREE.Vector3().setFromMatrixPosition(mesh.skeleton.boneInverses[joint].clone().invert());
     const place = { head: own, brow: own.z + brow - head.y, ...LOOSE[person.id] };
     const material = mesh.material as THREE.MeshStandardMaterial;
-    if (material.name === "head") {
+    if (material.name === "head" && !guest) {
       hair = looseHair(mesh, place);
       mesh.parent?.add(hair);
     }

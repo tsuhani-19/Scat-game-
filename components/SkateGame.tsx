@@ -1,20 +1,28 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { GoButton } from "@/components/GoButton";
 import { RoadPicker } from "@/components/RoadPicker";
+import { RoomAct, RoomLead } from "@/components/RoomPanel";
 import { SkaterPicker } from "@/components/SkaterPicker";
-import type { CrashCause, Game, Hud, Result } from "@/game/engine";
+import { useRaceRoom } from "@/components/useRaceRoom";
+import { BASE } from "@/game/base";
+import type { CrashCause, Game, Hud, RaceHud, Result } from "@/game/engine";
 import { GOALS } from "@/game/goals";
 import { MAPS, mapById, type GameMap, type MapId } from "@/game/maps";
+import { RACE_LENGTH, cleanName, ordinal } from "@/game/race";
+import { RaceRoom } from "@/game/room";
 import { SKATERS, skaterById, type Person } from "@/game/skaters";
 
-type Screen = "loading" | "start" | "playing" | "paused" | "over" | "unsupported" | "offline";
+/** `aside` is the menu during a race, which carries on behind it. */
+type Screen = "loading" | "start" | "playing" | "paused" | "over" | "room" | "aside" | "unsupported" | "offline";
 
 const BEST_KEY = "horn-ok-skate:best";
 const MAP_KEY = "horn-ok-skate:road";
 const SKATER_KEY = "horn-ok-skate:skater";
 const GOAL_KEY = "horn-ok-skate:goals-done";
 const MUTE_KEY = "horn-ok-skate:muted";
+const NAME_KEY = "horn-ok-skate:name";
 const EMPTY_HUD: Hud = {
   score: 0,
   coins: 0,
@@ -28,6 +36,7 @@ const EMPTY_HUD: Hud = {
   pace: 0,
   turn: null,
   stats: { distance: 0, coins: 0, squeezes: 0, tricks: 0, ramps: 0, turbos: 0, shoves: 0, turns: 0, flights: 0, topSpeed: 0 },
+  race: null,
 };
 
 const HORN_TIP = "If you hear a horn, something is coming at you.";
@@ -93,6 +102,11 @@ export function SkateGame() {
   /** Share of the chosen road that has loaded, or null once it is ready. */
   const [loading, setLoading] = useState<number | null>(0);
   const [trouble, setTrouble] = useState(false);
+  /** As typed, and as the other players see it once the typing stops. */
+  const [typed, setTyped] = useState("");
+  const [name, setName] = useState("");
+  const [awake, setAwake] = useState(false);
+  const raceEnd = useRef<(time: number, metres: number) => void>(() => {});
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -145,6 +159,10 @@ export function SkateGame() {
             setTrouble(false);
           },
           onTrouble: () => setTrouble(true),
+          onRaceEnd: (time, metres) => {
+            setPop(null);
+            raceEnd.current(time, metres);
+          },
         },
         calm,
       );
@@ -164,7 +182,11 @@ export function SkateGame() {
       setGoalsDone(done);
       setBest(loadBest(savedMap.id));
       setMuted(savedMute);
+      const savedName = cleanName(load(NAME_KEY) ?? "");
+      setTyped(savedName);
+      setName(savedName);
       setScreen("start");
+      setAwake(true);
     })().catch((error) => {
       console.error(error);
       if (!cancelled) setScreen("unsupported");
@@ -205,6 +227,40 @@ export function SkateGame() {
     gameRef.current?.resume();
     setScreen("playing");
   }, []);
+
+  // Racing with friends ----------------------------------------------------
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      const clean = cleanName(typed);
+      setName(clean);
+      if (awake) save(NAME_KEY, clean);
+    }, 500);
+    return () => clearTimeout(timer);
+  }, [typed, awake]);
+  const follow = useCallback((road: MapId) => {
+    const next = mapById(road);
+    gameRef.current?.setMap(next);
+    setMap(next);
+    setBest(loadBest(next.id));
+  }, []);
+  const show = useCallback((next: "room" | "playing" | "start") => {
+    setPop(null);
+    setScreen(next);
+  }, []);
+  const room = useRaceRoom({ gameRef, awake, map, person, name, loaded: loading === null && !trouble, follow, show });
+  const { racing, finish } = room;
+  useEffect(() => {
+    raceEnd.current = finish;
+  }, [finish]);
+  const metres = useCallback((id: string) => gameRef.current?.rivalMetres(id) ?? 0, []);
+  const stepAside = useCallback(() => {
+    gameRef.current?.hold("push", false);
+    gameRef.current?.hold("brake", false);
+    setScreen("aside");
+  }, []);
+  const stepBack = useCallback(() => setScreen("playing"), []);
+
   const toggleMute = useCallback(() => {
     setMuted((was) => {
       gameRef.current?.setMuted(!was);
@@ -216,10 +272,14 @@ export function SkateGame() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
+      // Typing a name must not work the game.
+      if (e.target instanceof HTMLInputElement && e.target.type === "text") return;
       const game = gameRef.current;
       if (e.code === "KeyM" && !e.repeat) return toggleMute();
       if ((e.code === "KeyP" || e.code === "Escape") && !e.repeat) {
-        if (screen === "playing") pause();
+        if (screen === "playing" && racing) stepAside();
+        else if (screen === "aside") stepBack();
+        else if (screen === "playing") pause();
         else if (screen === "paused") resume();
         return;
       }
@@ -281,7 +341,7 @@ export function SkateGame() {
       window.removeEventListener("blur", pause);
       document.removeEventListener("visibilitychange", onHide);
     };
-  }, [screen, map, pick, pause, resume, toggleMute]);
+  }, [screen, map, pick, pause, resume, toggleMute, racing, stepAside, stepBack]);
 
   const turbo = () => gameRef.current?.turbo();
 
@@ -346,7 +406,7 @@ export function SkateGame() {
       />
 
       {playing && (
-        <ScoreBoard watch={watch} pop={pop} muted={muted} onMute={toggleMute} onPause={pause} onTurbo={turbo} />
+        <ScoreBoard watch={watch} pop={pop} muted={muted} onMute={toggleMute} onPause={racing ? stepAside : pause} onTurbo={turbo} />
       )}
 
       {!playing && (
@@ -373,11 +433,48 @@ export function SkateGame() {
                 {loading === null ? "Start skating" : `Loading road, ${Math.round(loading * 100)}%`}
               </GoButton>
             )}
+            {RaceRoom.possible() && (
+              <button type="button" className="friends" onClick={room.create}>
+                Play with friends
+              </button>
+            )}
             {goalLine}
             <Controls />
-            <a className="credits" href="/credits.txt" target="_blank" rel="noreferrer">
+            <a className="credits" href={`${BASE}/credits.txt`} target="_blank" rel="noreferrer">
               Model and photo credits
             </a>
+          </div>
+        </Tailgate>
+      )}
+
+      {screen === "room" && room.view && (
+        <Tailgate key="room" best={best} onTop={setMenuTop}>
+          <RoomLead view={room.view} race={room.race} map={map} onRoad={pick} metres={metres} />
+          <RoomAct
+            view={room.view}
+            race={room.race}
+            person={person}
+            onPerson={pickSkater}
+            name={typed}
+            onName={setTyped}
+            loading={loading}
+            onStart={room.start}
+            onLeave={room.leave}
+          />
+        </Tailgate>
+      )}
+
+      {screen === "aside" && (
+        <Tailgate key="aside" best={best} onTop={setMenuTop}>
+          <div className="lead">
+            <h2>Still racing</h2>
+            <p>The others can’t wait, so your skater keeps going.</p>
+          </div>
+          <div className="act">
+            <GoButton onClick={stepBack}>Keep skating</GoButton>
+            <button type="button" className="plain" onClick={room.leave}>
+              Leave room
+            </button>
           </div>
         </Tailgate>
       )}
@@ -490,9 +587,23 @@ function ScoreBoard({ watch, pop, muted, onMute, onPause, onTurbo }: {
   return (
     <div className="hud">
       <div className="tally">
-        <p className="score" aria-label={`Score ${hud.score}`}>
-          {number.format(hud.score)}
-        </p>
+        {hud.race ? (
+          <>
+            <p className="score">
+              {ordinal(hud.race.place)}
+              <small> of {hud.race.of}</small>
+            </p>
+            <p className="perk togo">
+              {number.format(hud.race.left)} m to go
+              <span className="meter" style={{ transform: `scaleX(${1 - hud.race.left / RACE_LENGTH})` }} />
+            </p>
+            {hud.race.lastCall !== null && <p className="perk last" role="status">Race ends in {hud.race.lastCall} s</p>}
+          </>
+        ) : (
+          <p className="score" aria-label={`Score ${hud.score}`}>
+            {number.format(hud.score)}
+          </p>
+        )}
         <p className="coins" aria-label={`${hud.coins} coins`}>
           <span className="coin-dot" aria-hidden="true" />
           {hud.coins}
@@ -517,9 +628,9 @@ function ScoreBoard({ watch, pop, muted, onMute, onPause, onTurbo }: {
       </div>
       <div className="tools">
         <MuteButton muted={muted} onClick={onMute} />
-        <button type="button" className="tool" onClick={onPause} aria-label="Pause">
+        <button type="button" className="tool" onClick={onPause} aria-label={hud.race ? "Race menu" : "Pause"}>
           <svg viewBox="0 0 24 24" aria-hidden="true">
-            <path d="M7 5h4v14H7zM13 5h4v14h-4z" fill="currentColor" />
+            <path d={hud.race ? "M5 6h14v2.600H5zM5 10.700h14v2.600H5zM5 15.400h14V18H5z" : "M7 5h4v14H7zM13 5h4v14h-4z"} fill="currentColor" />
           </svg>
         </button>
       </div>
@@ -548,7 +659,8 @@ function ScoreBoard({ watch, pop, muted, onMute, onPause, onTurbo }: {
           Turn {hud.turn}
         </p>
       )}
-      {pop && !hud.turn && (
+      {hud.race && <Off race={hud.race} />}
+      {pop && !hud.turn && !hud.race?.countdown && (
         <p key={pop.id} className="pop" role="status">
           {pop.text}
           {pop.points > 0 && <span> +{number.format(pop.points)}</span>}
@@ -556,6 +668,13 @@ function ScoreBoard({ watch, pop, muted, onMute, onPause, onTurbo }: {
       )}
     </div>
   );
+}
+
+/** Counts down to the start of a race. */
+function Off({ race }: { race: RaceHud }) {
+  if (race.countdown === 0 && race.left < RACE_LENGTH - 12) return null;
+  const text = race.countdown > 0 ? race.countdown : "Go!";
+  return <p key={text} className="off" role="status">{text}</p>;
 }
 
 /** Every menu is painted on the back of a truck. */
@@ -592,28 +711,6 @@ function Tailgate({
         <span className="lamp" aria-hidden="true" />
       </div>
     </section>
-  );
-}
-
-function GoButton({ onClick, busy = false, children }: { onClick: () => void; busy?: boolean; children: React.ReactNode }) {
-  const ref = useRef<HTMLButtonElement>(null);
-  const shownAt = useRef(0);
-  useEffect(() => {
-    shownAt.current = performance.now();
-    ref.current?.focus({ preventScroll: true });
-  }, []);
-  return (
-    <button
-      ref={ref}
-      type="button"
-      className="go"
-      // Kept focusable while it waits, so the keyboard does not lose its place.
-      aria-disabled={busy}
-      // Ignore a jump that was still being pressed when the menu appeared.
-      onClick={() => !busy && performance.now() - shownAt.current > 350 && onClick()}
-    >
-      {children}
-    </button>
   );
 }
 

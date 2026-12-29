@@ -13,6 +13,16 @@ npm run build   # writes a static site to out/
 
 `out/` is plain files, so any static host can serve it.
 
+## Put it online
+
+Friends can only open a room link if the game is on the internet. GitHub can host it for free:
+
+1. In the repository on GitHub, open **Settings**, then **Pages**, and set **Source** to **GitHub Actions**.
+2. Open **Actions**, choose **Put the game online**, and press **Run workflow**. Every later push to `main` does this by itself.
+
+The game then lives at `https://<owner>.github.io/<repository>/`. The steps are in `.github/workflows/deploy.yml`. On a host
+that serves it from the top of a domain, such as Vercel, no settings are needed.
+
 ## How to play
 
 | | Keyboard | Touch |
@@ -23,7 +33,7 @@ npm run build   # writes a static site to out/
 | Jump | Space | Swipe up |
 | Trick | Space again in the air | Tap in the air |
 | Turbo | Shift | Lightning button |
-| Pause | P or Esc | Pause button |
+| Pause (a menu in a race) | P or Esc | Pause button |
 | Sound | M | Sound button |
 
 - Each push adds speed, up to 50% more than the road's own speed. It fades slowly if you stop pushing. Going faster
@@ -40,6 +50,23 @@ npm run build   # writes a static site to out/
 - After a crash, jump or tap to skip straight to the score.
 - There are 22 goals, done one at a time.
 - A helmet saves you from one crash. A magnet pulls in coins.
+
+## Play with friends
+
+Press **Play with friends** and send the link. Up to six people can race, and the first to 1,500 m wins.
+
+- Whoever made the room picks the road and starts the race. If they leave, the person who has been there longest takes over.
+- Everyone meets the same traffic at the same distance. Vehicles are worked out separately on each computer, so another rider
+  may seem to pass through one.
+- A crash costs time, not the race. There is no pausing and no slow motion.
+- Once someone finishes, the others have 45 seconds left.
+
+There is no server. Browsers find each other through free public relays (the list is in `game/room.ts`), using
+[Trystero](https://github.com/dmotz/trystero), and then talk directly. That has three consequences:
+
+- Players' browsers can see each other's IP addresses, so share links with people you know.
+- Some Wi-Fi and mobile networks block direct connections. Those players see a message saying so. A paid TURN server would fix it.
+- A room lasts only while someone is in it.
 
 ## Roads
 
@@ -77,6 +104,10 @@ To add one, describe it in `game/maps.ts`, build its scenery in `game/street.ts`
   along the road, and `game/sky.ts` hangs the photographed skies.
 - `game/audio.ts`: synthesised sounds.
 - `components/SkateGame.tsx`: menus, score display and controls.
+- `game/race.ts`: the rules of a race, and the checks on everything other players send. `game/room.ts` connects the
+  players, and `game/rival.ts` draws them.
+- `components/useRaceRoom.ts`: ties a room to the game. `components/RoomPanel.tsx` is the room's screen.
+- `game/base.ts`: the folder the site is served from.
 
 ## Credits
 

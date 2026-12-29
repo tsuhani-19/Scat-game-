@@ -1,3 +1,4 @@
+import { BASE } from "@/game/base";
 import { SKATERS, type Person } from "@/game/skaters";
 
 export function SkaterPicker({ person, onPick }: { person: Person; onPick: (person: Person) => void }) {
@@ -14,7 +15,7 @@ export function SkaterPicker({ person, onPick }: { person: Person; onPick: (pers
               checked={p.id === person.id}
               onChange={() => onPick(p)}
             />
-            <span className="face" style={{ backgroundImage: `url(/skaters/${p.id}.webp)` }} />
+            <span className="face" style={{ backgroundImage: `url(${BASE}/skaters/${p.id}.webp)` }} />
           </span>
           {p.name}
         </label>

@@ -725,3 +725,177 @@ button {
   font-size: 0.85rem;
   color: inherit;
 }
+
+/* Racing with friends ------------------------------------------------------ */
+
+.friends {
+  padding: 0.35rem 1.2rem;
+  border: 3px solid var(--ink);
+  border-radius: 0.6rem;
+  background: var(--lime);
+  font-size: 1.25rem;
+  font-weight: 800;
+}
+
+.friends:hover {
+  background: #fff;
+}
+
+.invite {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  max-width: 34rem;
+  margin-top: 1rem;
+}
+
+.invite input,
+.name input {
+  min-width: 0;
+  padding: 0.35rem 0.8rem;
+  border: 3px solid var(--ink);
+  border-radius: 0.5rem;
+  background: var(--lime);
+  color: var(--ink);
+  font: inherit;
+  font-weight: 700;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.invite input {
+  flex: 1 1 12rem;
+  text-overflow: ellipsis;
+}
+
+.invite button {
+  padding: 0.35rem 1.1rem;
+  border: 0;
+  border-radius: 0.5rem;
+  background: var(--ink);
+  color: var(--lime);
+  font-weight: 800;
+}
+
+.lead .invite p {
+  flex-basis: 100%;
+  max-width: none;
+  margin: 0;
+  font-size: 1rem;
+}
+
+.lead .road-note {
+  font-size: 1.125rem;
+}
+
+.riders,
+.results {
+  display: grid;
+  gap: 0.4rem;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.results {
+  max-width: 34rem;
+  margin-top: 1rem;
+}
+
+.riders li,
+.results li {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  padding: 0.2rem 0.9rem 0.2rem 0.3rem;
+  border-radius: 2rem;
+  background: var(--ink);
+  color: var(--lime);
+  font-weight: 700;
+}
+
+.results li.me {
+  background: var(--turmeric);
+  color: var(--ink);
+}
+
+.riders .face,
+.results .face {
+  flex: none;
+  width: 2.1rem;
+  border-width: 2px;
+}
+
+.who {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.took {
+  font-variant-numeric: tabular-nums;
+}
+
+.you {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.8rem 1.5rem;
+}
+
+.act.room .skater {
+  width: 3rem;
+  font-size: 0.95rem;
+}
+
+.name {
+  display: grid;
+  font-weight: 700;
+}
+
+.name input {
+  width: 11rem;
+}
+
+.score small {
+  font-size: 0.5em;
+}
+
+.perk.togo {
+  padding-bottom: 0.35rem;
+}
+
+.perk.last {
+  background: var(--pink);
+}
+
+.off {
+  position: absolute;
+  top: 18%;
+  left: 50%;
+  translate: -50% 0;
+  font: 400 clamp(5rem, 18vw, 10rem) / 1 var(--font-sign), serif;
+  color: var(--turmeric);
+  text-shadow: 6px 6px 0 var(--ink);
+  animation: count 0.9s ease-out both;
+}
+
+@keyframes count {
+  from {
+    transform: scale(1.7);
+    opacity: 0;
+  }
+  25% {
+    transform: none;
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .off {
+    animation: none;
+  }
+}

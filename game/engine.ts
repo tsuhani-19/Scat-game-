@@ -18,6 +18,7 @@ import {
   TrafficPlanner,
   arc,
   isVehicle,
+  seededRandom,
   slotX,
   speedAt,
   type Corner,
@@ -25,6 +26,8 @@ import {
   type VehicleKind,
 } from "./planner.ts";
 import { RAMP_LENGTH, RAMP_RISE, buildHazards, buildPickups, type PropKind } from "./props.ts";
+import type { Move } from "./race.ts";
+import { ALL_TRICKS, Rival, finishLine } from "./rival.ts";
 import { Skater } from "./skater.ts";
 import { Film, untone } from "./film.ts";
 import { Flashes, Flock, Splashes, Storm } from "./life.ts";
@@ -33,7 +36,7 @@ import { Particles } from "./particles.ts";
 import type { Person } from "./skaters.ts";
 import { undress } from "./scenery.ts";
 import { Sky } from "./sky.ts";
-import { Street, loadKit } from "./street.ts";
+import { EDGE, Street, loadKit } from "./street.ts";
 import { Garage, modelsFor } from "./vehicles.ts";
 import { Weather } from "./weather.ts";
 
@@ -55,6 +58,28 @@ export interface Hud {
   /** Set while a corner is waiting for the player to turn. */
   turn: "left" | "right" | null;
   stats: RunStats;
+  race: RaceHud | null;
+}
+
+export interface RaceHud {
+  /** 1 is in front. */
+  place: number;
+  of: number;
+  /** Metres to the finish. */
+  left: number;
+  /** Seconds to the off, or 0 once it has gone. */
+  countdown: number;
+  /** Seconds left for whoever has not finished, or null while nobody has. */
+  lastCall: number | null;
+}
+
+export interface RaceStart {
+  seed: number;
+  length: number;
+  /** Seconds until the off. */
+  countdown: number;
+  /** This player's place in the line-up, from 0. */
+  lane: number;
 }
 
 export type CrashCause = VehicleKind | "pothole" | "breaker";
@@ -74,6 +99,8 @@ export interface GameEvents {
   onLoad(share: number | null): void;
   /** A road could not be loaded. */
   onTrouble(): void;
+  /** This player's race is over. `time` is in milliseconds, or 0 if they ran out of time. */
+  onRaceEnd(time: number, metres: number): void;
 }
 
 type Mode = "demo" | "playing" | "paused" | "crashed";
@@ -119,6 +146,11 @@ const PUSH_GAIN = 0.14;
 /** Seconds of the fall that are shown before the menu, and how soon a tap can skip them. */
 const FALL_TIME = 1.25;
 const FALL_SKIP = 0.3;
+/** In a race: seconds on the ground after a crash, and of safety after getting up. */
+const RACE_FALL = 1.6;
+const RACE_SAFE = 2.4;
+/** Where a race lines up, best spread first. */
+const LINE_UP = [2, 1, 3, 0, 4, 2];
 /** Real seconds between moments of slow motion for a squeeze. */
 const BULLET_REST = 8;
 const BULLET_TIME = 0.42;
@@ -163,6 +195,10 @@ export class Game {
   private weather: Weather | null = null;
   private readonly rush = new Weather("rush");
   private readonly skater = new Skater();
+  private readonly rivals = new Map<string, Rival>();
+  /** Times are on the page's own clock, which keeps going while the tab is hidden. */
+  private race: { length: number; offAt: number; lastCallAt: number; over: boolean } | null = null;
+  private line: THREE.Group | null = null;
   private readonly sound = new Sound();
   private readonly pickups = buildPickups();
   private readonly freeProps = new Map<PropKind, THREE.Object3D[]>();
@@ -511,12 +547,79 @@ export class Game {
 
   /** Lets the skater cruise on their own behind the menu. */
   showDemo() {
+    this.race = null;
     this.reset();
     this.mode = "demo";
   }
 
+  /** Lines up for a race on a road everyone shares. */
+  startRace({ seed, length, countdown, lane }: RaceStart) {
+    if (!this.ready()) return false;
+    this.sound.unlock();
+    this.reset(seededRandom(seed));
+    this.slot = LINE_UP[lane % LINE_UP.length];
+    this.x = slotX(this.slot);
+    this.race = { length, offAt: performance.now() + countdown * 1000, lastCallAt: 0, over: false };
+    if (!this.line) {
+      this.line = finishLine(this.signFont, EDGE);
+      this.scene.add(this.line);
+    }
+    for (const rival of this.rivals.values()) rival.reset();
+    // Drawn once now, while everyone is standing still, so none of it can cause a hitch later.
+    const hidden = [this.line, ...[...this.rivals.values()].map((r) => r.root)];
+    for (const o of hidden) o.visible = true;
+    this.film.prime(this.scene, this.camera);
+    for (const o of hidden) o.visible = false;
+    this.mode = "playing";
+    this.sendHud();
+    return true;
+  }
+
+  /** Someone has finished, so the rest have this many seconds. */
+  lastCall(seconds: number) {
+    if (this.race && !this.race.lastCallAt) this.race.lastCallAt = performance.now() + seconds * 1000;
+  }
+
+  /** The other players in the room. */
+  setRivals(list: { id: string; name: string; person: Person }[]) {
+    for (const [id, rival] of this.rivals) {
+      if (list.some((r) => r.id === id && r.name === rival.name)) continue;
+      rival.dispose();
+      this.rivals.delete(id);
+    }
+    for (const { id, name, person } of list) {
+      let rival = this.rivals.get(id);
+      if (!rival) {
+        rival = new Rival(name, this.signFont);
+        this.rivals.set(id, rival);
+        this.scene.add(rival.root);
+      }
+      rival.wear(person);
+    }
+  }
+
+  moveRival(id: string, move: Move) {
+    if (this.race) this.rivals.get(id)?.hear(move);
+  }
+
+  /** How far another player has come. */
+  rivalMetres(id: string) {
+    return this.rivals.get(id)?.metres ?? 0;
+  }
+
+  /** What the others need to draw this player, or null outside a race. */
+  report(): Move | null {
+    if (!this.race) return null;
+    const y = this.height();
+    return {
+      s: this.s, x: this.x, y, speed: this.speed(), ...this.riding(y), trick: this.trickTime < 0 ? 0 : ALL_TRICKS.indexOf(this.trick) + 1,
+      fall: this.mode === "crashed" ? this.time - this.crashAt : -1, side: this.thrown, helmet: this.helmet ? 1 : 0,
+    };
+  }
+
   start() {
     if (!this.ready()) return false;
+    this.race = null;
     this.sound.unlock();
     this.reset();
     this.mode = "playing";
@@ -557,9 +660,9 @@ export class Game {
     if (this.weather) this.scene.add(this.weather.object);
   }
 
-  private reset() {
+  private reset(random?: () => number) {
     this.clearRoad();
-    this.planner = new TrafficPlanner(this.map.rules);
+    this.planner = new TrafficPlanner(this.map.rules, random);
     this.s = 0;
     this.x = 0;
     this.lean = 0;
@@ -654,7 +757,7 @@ export class Game {
 
   /** Goes straight to the menu once the crash has been seen. */
   private skipFall() {
-    if (this.mode !== "crashed" || this.overSent || this.time - this.crashAt < FALL_SKIP) return false;
+    if (this.mode !== "crashed" || this.race || this.overSent || this.time - this.crashAt < FALL_SKIP) return false;
     this.finish();
     return true;
   }
@@ -695,7 +798,8 @@ export class Game {
   }
 
   pause() {
-    if (this.mode !== "playing") return false;
+    // The others would not wait.
+    if (this.mode !== "playing" || this.race) return false;
     this.mode = "paused";
     this.pushHeld = this.brakeHeld = false;
     this.sound.rolling(0, 0);
@@ -727,6 +831,7 @@ export class Game {
       }
     });
     this.leave();
+    for (const rival of this.rivals.values()) rival.dispose();
     for (const thing of [this.flock, this.storm, this.splashes, this.flashes, this.film]) thing?.dispose();
     this.pmrem.dispose();
     this.renderer.dispose();
@@ -742,6 +847,7 @@ export class Game {
     this.last = now;
     this.easeQuality(real);
     const dt = Math.min(0.07, this.steady(real));
+    if (this.race && !this.race.over) this.referee(this.race);
 
     if (this.mode !== "paused") {
       // Small steps, so nothing fast can skip past the skater. They always add up to exactly
@@ -782,6 +888,8 @@ export class Game {
     this.sinceBullet += dt;
     this.bullet = Math.max(0, this.bullet - dt);
     const { smoothstep } = THREE.MathUtils;
+    // In a race everyone's time has to run alike.
+    if (this.race) return 1;
     if (this.mode === "crashed") {
       if (this.calm) return 0.8;
       const t = this.time - this.crashAt;
@@ -807,7 +915,10 @@ export class Game {
     const speed = this.speed();
 
     clock.value += dt;
-    if (this.mode !== "crashed") {
+    if (this.waiting()) {
+      // On the start line. Lanes can still be changed.
+      this.x += THREE.MathUtils.clamp(slotX(this.slot) - this.x, -dt * 6, dt * 6);
+    } else if (this.mode !== "crashed") {
       this.s += speed * dt;
       this.heading += curvatureAt(this.s, this.bends(), this.map.winding) * speed * dt;
       // Riding fast is worth more.
@@ -843,7 +954,9 @@ export class Game {
       this.stats.topSpeed = Math.max(this.stats.topSpeed, Math.floor(speed * 3.6));
     } else {
       // Everything stops where it is, so the crash stays in view.
-      if (!this.overSent && this.time - this.crashAt > FALL_TIME) this.finish();
+      if (this.race) {
+        if (this.time - this.crashAt > RACE_FALL) this.getUp();
+      } else if (!this.overSent && this.time - this.crashAt > FALL_TIME) this.finish();
     }
 
     for (const item of this.planner.planUntil(this.s + VIEW + 10)) {
@@ -856,8 +969,57 @@ export class Game {
     if (this.entries.some((e) => e.done)) this.entries = this.entries.filter((e) => !e.done);
   }
 
+  /** Whether the race has yet to start. */
+  private waiting() {
+    return this.race !== null && performance.now() < this.race.offAt;
+  }
+
+  /** Back on the board after a crash in a race. */
+  private getUp() {
+    this.skater.reset();
+    this.mode = "playing";
+    this.airTime = this.trickTime = -1;
+    this.airFrom = this.onRamp = 0;
+    this.tricksInAir = [];
+    this.pace = PACE_MIN;
+    this.multiplier = 1;
+    this.pushTime = -1;
+    this.pushQueued = false;
+    this.safeUntil = this.time + RACE_SAFE;
+    this.sendHud();
+  }
+
+  /** Ends this player's race at the line, or when time runs out. */
+  private referee(race: NonNullable<Game["race"]>) {
+    const now = performance.now();
+    const there = this.s >= race.length;
+    if (!there && (race.lastCallAt === 0 || now < race.lastCallAt)) return;
+    race.over = true;
+    if (this.mode === "crashed") this.getUp();
+    // They ride on by themselves behind the results.
+    this.mode = "demo";
+    this.turboUntil = 0;
+    this.sound.rolling(0, 0);
+    if (there) this.sound.goal();
+    this.events.onRaceEnd(there ? Math.max(1, Math.round(now - race.offAt)) : 0, Math.floor(Math.min(this.s, race.length)));
+  }
+
+  private raceHud(): RaceHud | null {
+    const { race } = this;
+    if (!race) return null;
+    const now = performance.now();
+    const others = [...this.rivals.values()].map((r) => r.metres);
+    return {
+      place: 1 + others.filter((m) => m > this.s).length,
+      of: others.length + 1,
+      left: Math.max(0, Math.ceil(race.length - this.s)),
+      countdown: Math.max(0, Math.ceil((race.offAt - now) / 1000)),
+      lastCall: race.lastCallAt ? Math.max(0, Math.ceil((race.lastCallAt - now) / 1000)) : null,
+    };
+  }
+
   private speed() {
-    if (this.mode === "crashed") return 0;
+    if (this.mode === "crashed" || this.waiting()) return 0;
     return speedAt(this.s, this.map.rules) * (this.pace + TURBO_BOOST * this.turboPower);
   }
 
@@ -1134,7 +1296,7 @@ export class Game {
         this.shake = Math.max(this.shake, 0.6);
         this.punch = Math.max(this.punch, 0.5);
         // The first hit of a turbo is worth a good look.
-        if (this.sinceBullet > BULLET_REST && !this.calm && TOSS[kind][0] > 1) {
+        if (this.sinceBullet > BULLET_REST && !this.calm && !this.race && TOSS[kind][0] > 1) {
           this.bullet = BULLET_TIME * 1.6;
           this.sinceBullet = 0;
           this.sound.slow();
@@ -1163,7 +1325,7 @@ export class Game {
       if (this.time - this.closeSide[1 - side] < 0.2 && this.time - this.lastSqueezeAt > 0.3) {
         this.lastSqueezeAt = this.time;
         this.stats.squeezes++;
-        if (this.sinceBullet > BULLET_REST && !this.calm) {
+        if (this.sinceBullet > BULLET_REST && !this.calm && !this.race) {
           this.bullet = BULLET_TIME;
           this.sinceBullet = 0;
           this.sound.slow();
@@ -1216,7 +1378,7 @@ export class Game {
       // Swing out over the middle of the road, where there is most room.
       this.orbitSide = Math.abs(this.x) > 0.3 ? (this.x > 0 ? -1 : 1) : Math.random() < 0.5 ? -1 : 1;
       if (this.mode !== "playing") return;
-      if (!this.calm) this.sound.slow();
+      if (!this.calm && !this.race) this.sound.slow();
       this.burst(new THREE.Vector3(this.x, RAMP_RISE, 0.3), 14, DUST.spark);
       this.stats.ramps++;
       this.fuel = Math.min(1, this.fuel + 0.15);
@@ -1314,6 +1476,8 @@ export class Game {
     this.mode = "crashed";
     this.punch = 1;
     this.orbitSide = this.roomierSide();
+    // They will be up again in a moment, so the camera stays behind them.
+    if (this.race) this.orbitRoom = 0;
     this.sound.rolling(0, 0);
     this.sound.crash();
     this.burst(at.clone().setZ(-0.3), 70, DUST.spark, 1.9);
@@ -1397,6 +1561,15 @@ export class Game {
     this.world.sky.setDust(dust);
 
     this.stackCoins();
+    for (const rival of this.rivals.values()) {
+      if (this.race) rival.update(dt, this.s, this.x);
+      else rival.root.visible = false;
+    }
+    if (this.line) {
+      const ahead = (this.race?.length ?? Infinity) - this.s;
+      this.line.visible = ahead < VIEW && ahead > -12;
+      if (this.line.visible) this.line.position.z = -ahead;
+    }
     this.particles.update(dt);
     this.flashes.update(dt);
     this.splashes?.update(dt, this.s);
@@ -1431,18 +1604,9 @@ export class Game {
     const facing = this.mode === "demo" ? 1 : 0;
     this.facing = this.calm ? facing : THREE.MathUtils.damp(this.facing, facing, 7, dt);
     this.skater.ride(dt, {
+      ...this.riding(y),
       wind: speed / 17,
-      lateral: this.lean,
-      carve: this.carve,
-      slide: this.slide,
-      push: this.pushTime < 0 ? 0 : this.pushTime / PUSH_TIME,
-      brake: this.braking,
-      air: this.airTime < 0 ? 0 : Math.min(1, y / JUMP_HEIGHT),
-      flight: this.airTime < 0 ? 0 : this.airTime / this.airLength,
       trick: this.trickTime < 0 ? null : this.trick,
-      turn: this.trickTime < 0 ? 0 : Math.min(1, this.trickTime / this.trickLasts),
-      soar: this.soaring() ? THREE.MathUtils.smoothstep(this.airTime, 0.1, 0.25) * (1 - THREE.MathUtils.smoothstep(this.airTime, RAMP_TIME - 0.4, RAMP_TIME - 0.15)) : 0,
-      turbo: this.turboPower,
       facing: this.facing,
     });
     const blinking = this.time < this.safeUntil && this.time > this.turboUntil;
@@ -1457,6 +1621,22 @@ export class Game {
     }
 
     if (this.mode === "playing") this.sound.rolling(speed, y > 0 ? 0 : 1);
+  }
+
+  /** The parts of a rider's pose that other players see too. */
+  private riding(y: number) {
+    return {
+      lateral: this.lean,
+      carve: this.carve,
+      slide: this.slide,
+      push: this.pushTime < 0 ? 0 : this.pushTime / PUSH_TIME,
+      brake: this.braking,
+      air: this.airTime < 0 ? 0 : Math.min(1, y / JUMP_HEIGHT),
+      flight: this.airTime < 0 ? 0 : this.airTime / this.airLength,
+      turn: this.trickTime < 0 ? 0 : Math.min(1, this.trickTime / this.trickLasts),
+      soar: this.soaring() ? THREE.MathUtils.smoothstep(this.airTime, 0.1, 0.25) * (1 - THREE.MathUtils.smoothstep(this.airTime, RAMP_TIME - 0.4, RAMP_TIME - 0.15)) : 0,
+      turbo: this.turboPower,
+    };
   }
 
   private stackCoins() {
@@ -1592,6 +1772,7 @@ export class Game {
       pace: (this.pace - PACE_MIN) / (PACE_MAX - PACE_MIN),
       turn: this.turnDue() ? (this.corner().side < 0 ? "left" : "right") : null,
       stats: { ...this.stats },
+      race: this.raceHud(),
     });
   }
 }

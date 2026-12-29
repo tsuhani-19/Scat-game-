@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { BASE } from "./base.ts";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { HDRLoader } from "three/addons/loaders/HDRLoader.js";
 import { MeshoptDecoder } from "three/addons/libs/meshopt_decoder.module.js";
@@ -101,7 +102,7 @@ function unpack(attribute: THREE.BufferAttribute | THREE.InterleavedBufferAttrib
 
 export function loadModel(name: string) {
   return models.get(name, async () => {
-    const { scene } = await gltf.loadAsync(`/models/${name}.glb`);
+    const { scene } = await gltf.loadAsync(`${BASE}/models/${name}.glb`);
     scene.updateMatrixWorld(true);
     const groups = new Map<THREE.MeshStandardMaterial, THREE.BufferGeometry[]>();
     scene.traverse((o) => {
@@ -146,7 +147,7 @@ export function loadModel(name: string) {
 /** A photograph. Colour unless `data` says it holds surface relief. */
 export function loadTexture(path: string, data = false) {
   return textures.get(path, async () => {
-    const texture = await new THREE.TextureLoader().loadAsync(`/${path}.webp`);
+    const texture = await new THREE.TextureLoader().loadAsync(`${BASE}/${path}.webp`);
     texture.colorSpace = data ? THREE.NoColorSpace : THREE.SRGBColorSpace;
     texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
     texture.anisotropy = 8;
@@ -157,7 +158,7 @@ export function loadTexture(path: string, data = false) {
 /** The light coming from every direction of a sky. */
 export function loadLight(name: string) {
   return lights.get(name, async () => {
-    const texture = await new HDRLoader().loadAsync(`/sky/${name}.hdr`);
+    const texture = await new HDRLoader().loadAsync(`${BASE}/sky/${name}.hdr`);
     texture.mapping = THREE.EquirectangularReflectionMapping;
     return texture;
   });
