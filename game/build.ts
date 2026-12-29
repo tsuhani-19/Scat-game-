@@ -20,6 +20,16 @@ export const travelled = { value: 0 };
 export const riderAt = { value: 0 };
 /** Seconds, for things that move by themselves. */
 export const clock = { value: 0 };
+/** The colour of the air in every direction: a small, soft copy of the sky. Far things melt into what is behind them. */
+export const air = {
+  uAir: { value: null as THREE.Texture | null },
+  /** How far the sky is turned, and how it is laid out from top to bottom. */
+  uAirLay: { value: new THREE.Vector3(0, 1, 0) },
+  /** Colour of a dust storm, and how thick it is. */
+  uDusty: { value: new THREE.Vector4() },
+};
+/** Where the sun is, and its colour as it shines through leaves. */
+export const sunlight = { uSunWay: { value: new THREE.Vector3(0, 1, 0) }, uSunHue: { value: new THREE.Color() } };
 
 /** Lays out the road ahead of and behind the skater. `d` is metres ahead. */
 export function layRoad(curvature: (d: number) => number, height: (d: number) => number) {
@@ -84,6 +94,26 @@ float cloudy(vec2 p) {
   return mix(mix(hash2(i), hash2(i + vec2(1, 0)), f.x), mix(hash2(i + vec2(0, 1)), hash2(i + vec2(1, 1)), f.x), f.y);
 }`;
 
+const AIR = `
+uniform sampler2D uAir;
+uniform vec3 uAirLay;
+uniform vec4 uDusty;
+vec3 airAt(vec3 way) {
+  way = normalize(way);
+  float round_ = atan(way.z, -way.x) - uAirLay.x;
+  float down = acos(clamp(way.y, -1.0, 1.0));
+  vec3 c = textureLod(uAir, vec2(1.0 - round_ / 6.2831853, 1.0 - (down + uAirLay.z) * uAirLay.y), 0.0).rgb;
+  return mix(c, uDusty.rgb, uDusty.a);
+}`;
+
+/** Moving people, as pictures: a row for each moment, a dot for each point of the body. */
+export interface Folk {
+  places: THREE.DataTexture;
+  facings: THREE.DataTexture;
+  /** First row, number of rows, seconds a round takes (or 0), metres a round covers. */
+  clip: THREE.Vector4;
+}
+
 /** How a material behaves on the road. */
 export interface Look {
   /**
@@ -105,6 +135,23 @@ export interface Look {
   edge?: number;
   /** Legs that walk. */
   walks?: boolean;
+  /** Wheels that turn. The shape needs an `axle` for every point. */
+  rolls?: boolean;
+  /** Cloth that flaps, held along its top edge. */
+  flaps?: boolean;
+  /** White panes become glass by day, and lit or dark rooms by night. */
+  panes?: "day" | "night";
+  /** How bright a pane is in the picture, to tell it from the wall. */
+  pale?: number;
+  /** The panes are the dark parts instead. */
+  dim?: boolean;
+  /** The panes are the shiny parts instead, as the model marks them. */
+  gloss?: boolean;
+  /** The sea, with its shore at this distance across. */
+  shore?: number;
+  /** Sand or snow blowing low over the ground. */
+  blows?: boolean;
+  folk?: Folk;
 }
 
 function dot(r: number, g: number, b: number) {
@@ -138,36 +185,84 @@ function alike(material: THREE.MeshStandardMaterial) {
 
 /** Makes a material follow the road. Everything on it needs this. */
 export function onRoad<T extends THREE.Material>(material: T, look: Look = {}): T {
-  const { shape = "solid", fades, snow = 0, patchy = 0, lamps = 0, edge = 0, walks } = look;
+  const { shape = "solid", fades, snow = 0, patchy = 0, lamps = 0, edge = 0, walks, rolls, flaps, panes, pale = 0.3, dim, gloss, shore = 0, blows, folk } = look;
   const depth = material instanceof THREE.MeshDepthMaterial;
   if (material instanceof THREE.MeshStandardMaterial) alike(material);
+  /** Leaves, and not the glow round a lamp. */
+  const plant = shape === "card" && !(material instanceof THREE.MeshBasicMaterial);
   // Amounts are passed in, not written into the program, so programs can be shared.
-  const amounts = { value: new THREE.Vector4(snow, patchy, lamps, edge) };
+  const amounts = { value: new THREE.Vector4(snow, patchy, lamps, shore) };
   material.onBeforeCompile = (shader) => {
-    Object.assign(shader.uniforms, { uPath: path, uTravel: travelled, uClock: clock, uRider: riderAt, uAmounts: amounts });
+    Object.assign(shader.uniforms, { uPath: path, uTravel: travelled, uClock: clock, uRider: riderAt, uAmounts: amounts, ...air, ...sunlight });
+    if (folk) Object.assign(shader.uniforms, { uPlaces: { value: folk.places }, uFacings: { value: folk.facings }, uClip: { value: folk.clip } });
     const instanced = "mat4 spot = modelMatrix;\n#ifdef USE_INSTANCING\nspot = modelMatrix * instanceMatrix;\n#endif\n";
     const bend = {
       solid: `vec4 placed = spot * vec4(transformed, 1.0);
         mvPosition = viewMatrix * bendRoad(placed.xyz, -(spot[3].z + pivot));`,
       ground: `vec4 placed = spot * vec4(transformed, 1.0);
-        // Ground on the inside of a bend stops at its centre, or it would fold over.
+        // Ground on the inside of a bend stops at its centre, or it would fold over. What is left over sinks out of sight.
         float curve = roadCurve(onPath(-placed.z));
-        if (placed.x * curve > 0.0) placed.x = clamp(placed.x, -0.96 / abs(curve), 0.96 / abs(curve));
+        float over = max(0.0, placed.x * sign(curve) - 0.96 / max(1e-5, abs(curve)));
+        placed.x -= sign(curve) * over;
+        placed.y -= over * 0.7;
         mvPosition = viewMatrix * bendRoad(placed.xyz, -placed.z);`,
       card: `vec2 size = vec2(spot[0][0], length(spot[1].xyz));
         vec4 placed = vec4(spot[3].xyz + vec3(transformed.x * size.x, transformed.y * size.y, 0.0), 1.0);
         mvPosition = viewMatrix * ${depth ? "vec4(spot[3].xyz, 1.0)" : "bendRoad(spot[3].xyz, -spot[3].z)"};
-        mvPosition.x += transformed.x * size.x;
+        // Wind: slow gusts along the road, and a quicker shiver of each plant's own.
+        float own = uTravel - spot[3].z + spot[3].x * 3.0;
+        float gust = 0.6 + 0.4 * sin(uClock * 0.7 - (uTravel - spot[3].z) * 0.06);
+        float sway = (sin(uClock * 1.5 + own) + 0.45 * sin(uClock * 3.7 + own * 2.3)) * gust * ${plant ? "pow(transformed.y, 1.7) * size.y * 0.02" : "0.0"};
+        mvPosition.x += transformed.x * size.x + sway;
         mvPosition.xyz += (viewMatrix * vec4(0.0, transformed.y * size.y, 0.0, 0.0)).xyz;`,
     }[shape];
     shader.vertexShader = shader.vertexShader
       .replace(
         "#include <common>",
-        `#include <common>\n${BEND}\nuniform float uTravel;\nuniform float uClock;\nvarying vec3 vPlace;\nvarying float vUpward;`,
+        `#include <common>\n${BEND}\nuniform float uTravel;\nuniform float uClock;\nvarying vec3 vPlace;\nvarying float vUpward;\nvarying vec3 vSeen;
+        ${rolls ? `attribute vec3 axle;
+          vec2 rolled(vec2 yz) {
+            float a = -(uTravel - modelMatrix[3].z) / axle.z;
+            return vec2(yz.x * cos(a) - yz.y * sin(a), yz.x * sin(a) + yz.y * cos(a));
+          }` : ""}
+        ${folk ? `uniform highp sampler2D uPlaces;
+          uniform highp sampler2D uFacings;
+          uniform vec4 uClip;
+          vec4 bodyAt(highp sampler2D rows) {
+            mat4 me = modelMatrix * instanceMatrix;
+            // Steps go by the ground covered, so feet never slide.
+            float along = uTravel - me[3].z;
+            float t = uClip.z > 0.0 ? uClock / uClip.z + along * 0.37 : -along * sign(me[2].z) / (uClip.w * length(me[1].xyz));
+            float row = fract(t) * uClip.y;
+            float first = floor(row);
+            vec4 a = texelFetch(rows, ivec2(gl_VertexID, int(uClip.x + first)), 0);
+            vec4 b = texelFetch(rows, ivec2(gl_VertexID, int(uClip.x + mod(first + 1.0, uClip.y))), 0);
+            return mix(a, b, row - first);
+          }` : ""}`,
       )
+      .replace("#include <beginnormal_vertex>", `#include <beginnormal_vertex>
+        ${rolls ? "if (axle.z > 0.0) objectNormal.yz = rolled(objectNormal.yz);" : ""}
+        ${folk ? "objectNormal = bodyAt(uFacings).xyz * 2.0 - 1.0;" : ""}`)
       .replace(
         "#include <begin_vertex>",
         `#include <begin_vertex>
+        ${rolls ? "if (axle.z > 0.0) transformed.yz = axle.xy + rolled(transformed.yz - axle.xy);" : ""}
+        ${folk ? "transformed = bodyAt(uPlaces).xyz;" : ""}
+        ${
+          flaps
+            ? `float loose = 1.0 - uv.y;
+               float flap = uClock * 6.0 + position.x * 1.9 + (uTravel - (modelMatrix * instanceMatrix)[3].z);
+               transformed.z += loose * (0.16 * sin(flap) + 0.07 * sin(flap * 2.3 + uv.y * 3.0) + 0.16);
+               transformed.y += loose * 0.05 * (1.0 + cos(flap));`
+            : ""
+        }
+        ${
+          shore
+            ? `float out_ = position.x - ${shore.toFixed(2)};
+               float swell = sin(out_ * 0.42 + uClock * 1.1 + sin((uTravel - (modelMatrix * instanceMatrix * vec4(position, 1.0)).z) * 0.105) * 1.4);
+               transformed.y += (swell * 0.5 + 0.5) * 0.42 * smoothstep(1.0, 9.0, out_) * smoothstep(90.0, 20.0, out_);`
+            : ""
+        }
         ${
           walks
             ? `float leg = smoothstep(1.3, 0.1, position.y);
@@ -179,15 +274,45 @@ export function onRoad<T extends THREE.Material>(material: T, look: Look = {}): 
       )
       .replace(
         "#include <project_vertex>",
-        `#include <project_vertex>
+        depth && shape !== "card" ? "#include <project_vertex>" : `#include <project_vertex>
         ${instanced}${bend}
         gl_Position = projectionMatrix * mvPosition;
         vPlace = placed.xyz;
-        vUpward = normalize(mat3(spot) * normal).y;`,
+        vSeen = (vec4(mvPosition.xyz, 0.0) * viewMatrix).xyz;
+        vUpward = ${shape === "card" ? "sign(spot[0][0])" : "normalize(mat3(spot) * normal).y"};`,
       );
     const colour = [
       patchy ? `float patches = cloudy(vec2(vPlace.x, uTravel - vPlace.z) * 0.085) * 0.65 + cloudy(vec2(vPlace.x, uTravel - vPlace.z) * 0.41) * 0.35;
-        diffuseColor.rgb *= 1.0 + (patches - 0.5) * uAmounts.y;` : "",
+        // Shadows of clouds, drifting.
+        float cloud = smoothstep(0.35, 0.7, cloudy(vec2(vPlace.x, uTravel - vPlace.z) * 0.016 + uClock * 0.03));
+        diffuseColor.rgb *= (1.0 + (patches - 0.5) * uAmounts.y) * (1.0 - 0.2 * cloud);` : "",
+      panes && gloss
+        ? `float shine = texture2D(roughnessMap, vRoughnessMapUv).g;
+           float window = 1.0 - smoothstep(0.32, 0.46, shine);
+           float pale = ${panes === "night" ? "window" : "1.0 - smoothstep(0.08, 0.2, shine)"};
+           float lit = step(0.55, hash2(floor(vec2((uTravel - vPlace.z) / 2.9, vPlace.y / 2.9))));
+           diffuseColor.rgb = ${panes === "night" ? "diffuseColor.rgb * (1.0 - 0.65 * window * (1.0 - lit))" : "mix(diffuseColor.rgb, vec3(0.022, 0.028, 0.034), pale)"};` : "",
+      panes && !gloss ? `float pale = ${dim ? "(1.0 - smoothstep(0.03, 0.1, max(diffuseColor.r, max(diffuseColor.g, diffuseColor.b)))) * step(0.8, vPlace.y)" : `smoothstep(${pale.toFixed(2)}, ${(pale + 0.08).toFixed(2)}, min(diffuseColor.r, min(diffuseColor.g, diffuseColor.b)))`};
+        vec2 room = floor(vec2((uTravel - vPlace.z) / 1.7, vPlace.y / 1.6));
+        float lit = step(0.5, hash2(room));
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.022, 0.028, 0.034), pale);` : "",
+      plant
+        ? `diffuseColor.rgb *= mix(0.5, 1.12, smoothstep(0.0, 0.75, vMapUv.y));` : "",
+      blows
+        ? `vec2 floor_ = vec2(vPlace.x, uTravel - vPlace.z);
+           // Long threads, sliding across the road and curling as they go.
+           vec2 flow = floor_ + vec2(-uClock * 7.0, uClock * 2.2) + cloudy(floor_ * 0.16 + uClock * 0.2) * 3.0;
+           float thread = cloudy(vec2(flow.x * 0.28, flow.y * 1.5)) * 0.62 + cloudy(vec2(flow.x * 0.7, flow.y * 4.2)) * 0.38;
+           float gusts = smoothstep(0.38, 0.72, cloudy(floor_ * 0.05 + vec2(-uClock * 0.5, 0.0)));
+           diffuseColor.a *= smoothstep(0.47, 0.8, thread) * gusts * smoothstep(70.0, 25.0, -vPlace.z) * smoothstep(11.0, 5.0, abs(vPlace.x));` : "",
+      shore
+        ? `float off = vPlace.x - uAmounts.w;
+           float down_ = uTravel - vPlace.z;
+           float swell = off * 0.42 + uClock * 1.1 + sin(down_ * 0.105) * 1.4;
+           float froth = cloudy(vec2(off * 1.3 + uClock * 0.5, down_ * 0.8)) * 0.6 + cloudy(vec2(off * 4.0, down_ * 3.0 + uClock)) * 0.4;
+           float breaking = pow(0.5 + 0.5 * sin(swell + 0.5), 5.0) * smoothstep(26.0, 7.0, off) + smoothstep(3.0, 0.0, off) * 0.7;
+           float white = smoothstep(0.5, 0.95, breaking * 0.75 + froth * 0.55);
+           diffuseColor.rgb = mix(mix(diffuseColor.rgb, vec3(0.10, 0.33, 0.32), smoothstep(16.0, 0.0, off) * 0.8), vec3(0.93), white);` : "",
       snow && shape !== "card"
         ? `float settled = smoothstep(0.32, 0.62, vUpward + cloudy(vPlace.xz * 2.0) * 0.16 - 0.08) * uAmounts.x;
            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.86, 0.89, 0.93), settled);`
@@ -201,7 +326,7 @@ export function onRoad<T extends THREE.Material>(material: T, look: Look = {}): 
     shader.fragmentShader = shader.fragmentShader
       .replace(
         "#include <common>",
-        `#include <common>\n${NOISE}\nuniform float uTravel;\nuniform float uRider;\nuniform vec4 uAmounts;\nvarying vec3 vPlace;\nvarying float vUpward;`,
+        `#include <common>\n${NOISE}\nuniform float uTravel;\nuniform float uClock;\nuniform float uRider;\nuniform vec4 uAmounts;\nuniform vec3 uSunWay;\nuniform vec3 uSunHue;\nvarying vec3 vPlace;\nvarying float vUpward;\nvarying vec3 vSeen;\n${AIR}`,
       )
       .replace(
         "#include <clipping_planes_fragment>",
@@ -215,7 +340,27 @@ export function onRoad<T extends THREE.Material>(material: T, look: Look = {}): 
             : ""
         }`,
       )
-      .replace("#include <map_fragment>", `#include <map_fragment>\n${colour}`)
+      .replace("#include <map_fragment>", `${
+        plant && !depth
+          ? `// Every leaf stirs a little.
+             vec2 leaf = vMapUv + vec2(sin(uClock * 2.6 + vMapUv.y * 46.0 + vPlace.x), cos(uClock * 3.1 + vMapUv.x * 52.0)) * 0.0016 * vMapUv.y;
+             diffuseColor *= texture2D(map, leaf);`
+          : "#include <map_fragment>"
+      }\n${colour}`)
+      .replace("#include <roughnessmap_fragment>", `#include <roughnessmap_fragment>
+        ${panes ? (gloss ? `roughnessFactor = mix(mix(roughnessFactor, 0.7, window), ${panes === "night" ? "0.45" : "0.08"}, pale);` : "roughnessFactor = mix(roughnessFactor, 0.06, pale);") : ""}
+        ${shore ? "roughnessFactor = mix(roughnessFactor, 0.9, white);" : ""}`)
+      .replace("#include <metalnessmap_fragment>", `#include <metalnessmap_fragment>
+        ${panes && gloss ? "metalnessFactor *= 1.0 - window;" : ""}`)
+      .replace("#include <lights_fragment_end>", `#include <lights_fragment_end>
+        ${panes && gloss ? `// Each window catches the sky a little differently, and never as a blank sheet of light.
+          vec3 mirrored = reflectedLight.indirectSpecular + reflectedLight.directSpecular;
+          float most = max(0.0001, max(mirrored.r, max(mirrored.g, mirrored.b)));
+          float allowed = mix(most, min(most, 0.1 + 0.35 * hash2(floor(vec2((uTravel - vPlace.z) / 1.45, vPlace.y / 2.9)))), window);
+          reflectedLight.indirectSpecular *= allowed / most;
+          reflectedLight.directSpecular *= allowed / most;` : ""}`)
+      .replace("#include <normal_fragment_maps>", `#include <normal_fragment_maps>
+        ${plant && !depth ? "// Rounded, like the crown of a tree.\n normal = normalize(vec3((vMapUv.x - 0.5) * 2.1 * vUpward, (vMapUv.y - 0.32) * 1.5, 0.62));" : ""}`)
       .replace(
         "#include <emissivemap_fragment>",
         `#include <emissivemap_fragment>
@@ -225,17 +370,24 @@ export function onRoad<T extends THREE.Material>(material: T, look: Look = {}): 
                totalEmissiveRadiance += diffuseColor.rgb * vec3(1.0, 0.72, 0.46) * exp(-max(0.0, vPlace.y) * 0.17)
                  * (0.3 + 0.7 * lampAt * lampAt) * exp(-abs(abs(vPlace.x) - 5.0) * 0.05) * uAmounts.z;`
             : ""
+        }
+        ${panes === "night" && gloss ? "totalEmissiveRadiance += window * lit * diffuseColor.rgb * vec3(1.15, 0.68, 0.3);" : ""}
+        ${panes === "night" && !gloss ? `totalEmissiveRadiance += pale * lit * mix(vec3(1.0, 0.5, 0.16), vec3(0.75, 0.82, 0.9), step(0.8, hash2(room + 7.0))) * (0.35 + 0.5 * hash2(room + 3.0));` : ""}
+        ${
+          plant && !depth
+            ? `// Sunlight coming through the leaves from behind.
+               totalEmissiveRadiance += diffuseColor.rgb * uSunHue * (0.05 + 0.5 * pow(max(0.0, dot(normalize(vSeen), uSunWay)), 5.0));`
+            : ""
         }`,
       )
-      .replace("#include <fog_fragment>", `#include <fog_fragment>
+      .replace("#include <fog_fragment>", `
         #ifdef USE_FOG
-          // Tall things in thick haze thin out, so the sky behind shows and not their outline.
-          float thin = smoothstep(0.62, 0.97, smoothstep(fogNear, fogFar, vFogDepth)) * smoothstep(1.5, 5.0, vPlace.y);
-          if (fract(52.9829189 * fract(dot(floor(gl_FragCoord.xy) + 0.5, vec2(0.06711056, 0.00583715)))) < thin) discard;
-        #endif
-        ${edge ? "gl_FragColor.rgb = mix(gl_FragColor.rgb, fogColor, smoothstep(uAmounts.w * 0.35, uAmounts.w * 0.95, abs(vPlace.x)));" : ""}`);
+          float hidden = smoothstep(fogNear, fogFar, vFogDepth);
+          ${edge ? `hidden = max(hidden, smoothstep(${(edge * 0.35).toFixed(1)}, ${(edge * 0.95).toFixed(1)}, abs(vPlace.x)));` : ""}
+          if (hidden > 0.0) gl_FragColor.rgb = mix(gl_FragColor.rgb, airAt(vSeen), hidden);
+        #endif`);
   };
-  material.customProgramCacheKey = () => `road ${shape} ${!!fades} ${snow > 0} ${patchy > 0} ${lamps > 0} ${edge > 0} ${!!walks}`;
+  material.customProgramCacheKey = () => `road ${shape} ${!!fades} ${snow > 0} ${patchy > 0} ${lamps > 0} ${edge} ${!!walks} ${!!rolls} ${!!flaps} ${panes} ${pale} ${!!dim} ${!!gloss} ${shore} ${!!blows} ${!!folk}`;
   return material;
 }
 

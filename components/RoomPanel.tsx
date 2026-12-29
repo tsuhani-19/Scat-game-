@@ -1,12 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { GoButton } from "@/components/GoButton";
 import { RoadPicker } from "@/components/RoadPicker";
-import { SkaterPicker } from "@/components/SkaterPicker";
 import { BASE } from "@/game/base";
 import type { GameMap } from "@/game/maps";
-import { MAX_PLAYERS, NAME_LENGTH, RACE_LENGTH, canRace, clockTime, ordinal, standings, type Place, type Rider } from "@/game/race";
+import { MAX_PLAYERS, RACE_LENGTH, canRace, clockTime, ordinal, standings, type Place, type Rider } from "@/game/race";
 import type { RoomView } from "@/game/room";
-import type { Person } from "@/game/skaters";
 
 const number = new Intl.NumberFormat("en-IN");
 
@@ -57,13 +55,11 @@ export function RoomLead({ view, race, map, onRoad, metres }: {
 }
 
 /** The right half: who is here, who you are, and the start. */
-export function RoomAct({ view, race, person, onPerson, name, onName, loading, onStart, onLeave }: {
+export function RoomAct({ view, race, picker, loading, onStart, onLeave }: {
   view: RoomView;
   race: string;
-  person: Person;
-  onPerson: (person: Person) => void;
-  name: string;
-  onName: (name: string) => void;
+  /** Where the player chooses their skater. */
+  picker: React.ReactNode;
   /** Share of the road that has loaded, or null once it is ready. */
   loading: number | null;
   onStart: () => void;
@@ -87,14 +83,7 @@ export function RoomAct({ view, race, person, onPerson, name, onName, loading, o
         ))}
       </ul>
       <Trouble view={view} />
-      <div className="you">
-        <SkaterPicker person={person} onPick={onPerson} />
-        <label className="name">
-          Your name
-          <input type="text" value={name} placeholder={person.name} maxLength={NAME_LENGTH} autoComplete="nickname" enterKeyHint="done"
-            onChange={(e) => onName(e.target.value)} onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()} />
-        </label>
-      </div>
+      {picker}
       {leads && (
         <GoButton onClick={onStart} busy={ready < 2 || loading !== null}>
           {loading !== null ? `Loading road, ${Math.round(loading * 100)}%` : race ? "Race again" : "Start race"}
@@ -112,7 +101,7 @@ export function RoomAct({ view, race, person, onPerson, name, onName, loading, o
   );
 }
 
-function Face({ rider }: { rider: Rider }) {
+export function Face({ rider }: { rider: Pick<Rider, "skater"> }) {
   return <span className="face" style={{ backgroundImage: `url(${BASE}/skaters/${rider.skater}.webp)` }} aria-hidden="true" />;
 }
 

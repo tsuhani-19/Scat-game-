@@ -1,28 +1,33 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { CoinBoard } from "@/components/CoinBoard";
+import { Coffee } from "@/components/Coffee";
 import { GoButton } from "@/components/GoButton";
 import { RoadPicker } from "@/components/RoadPicker";
 import { RoomAct, RoomLead } from "@/components/RoomPanel";
 import { SkaterPicker } from "@/components/SkaterPicker";
+import { load, save } from "@/components/storage";
+import { usePlayer } from "@/components/usePlayer";
 import { useRaceRoom } from "@/components/useRaceRoom";
 import { BASE } from "@/game/base";
 import type { CrashCause, Game, Hud, RaceHud, Result } from "@/game/engine";
+import { rowId } from "@/game/coins";
 import { GOALS } from "@/game/goals";
 import { MAPS, mapById, type GameMap, type MapId } from "@/game/maps";
-import { RACE_LENGTH, cleanName, ordinal } from "@/game/race";
+import { RACE_LENGTH, ordinal } from "@/game/race";
 import { RaceRoom } from "@/game/room";
 import { SKATERS, skaterById, type Person } from "@/game/skaters";
 
 /** `aside` is the menu during a race, which carries on behind it. */
-type Screen = "loading" | "start" | "playing" | "paused" | "over" | "room" | "aside" | "unsupported" | "offline";
+type Screen = "loading" | "start" | "playing" | "paused" | "over" | "room" | "aside" | "board" | "unsupported" | "offline";
 
 const BEST_KEY = "horn-ok-skate:best";
 const MAP_KEY = "horn-ok-skate:road";
 const SKATER_KEY = "horn-ok-skate:skater";
 const GOAL_KEY = "horn-ok-skate:goals-done";
+const MEME_KEY = "horn-ok-skate:memes";
 const MUTE_KEY = "horn-ok-skate:muted";
-const NAME_KEY = "horn-ok-skate:name";
 const EMPTY_HUD: Hud = {
   score: 0,
   coins: 0,
@@ -61,20 +66,6 @@ function crashCopy(cause: CrashCause, map: GameMap) {
 
 const number = new Intl.NumberFormat("en-IN");
 
-// Storage can be blocked, for example in private windows.
-function load(key: string) {
-  try {
-    return localStorage.getItem(key);
-  } catch {
-    return null;
-  }
-}
-function save(key: string, value: string) {
-  try {
-    localStorage.setItem(key, value);
-  } catch {}
-}
-
 // The city was the only road at first, so its best score has the plain name.
 const bestKey = (id: MapId) => (id === "sheher" ? BEST_KEY : `${BEST_KEY}:${id}`);
 const loadBest = (id: MapId) => Number(load(bestKey(id))) || 0;
@@ -99,20 +90,25 @@ export function SkateGame() {
   const [goalsDone, setGoalsDone] = useState(0);
   const [best, setBest] = useState(0);
   const [muted, setMuted] = useState(false);
+  const [memes, setMemes] = useState(true);
+  /** What the skater just said. */
+  const [line, setLine] = useState<{ id: number; text: string } | null>(null);
   /** Share of the chosen road that has loaded, or null once it is ready. */
   const [loading, setLoading] = useState<number | null>(0);
   const [trouble, setTrouble] = useState(false);
-  /** As typed, and as the other players see it once the typing stops. */
-  const [typed, setTyped] = useState("");
-  const [name, setName] = useState("");
+  const { device, typed, names, rename, board, record, meet } = usePlayer();
+  /** Where the leaderboard was opened from. */
+  const [boardFrom, setBoardFrom] = useState<"start" | "over">("start");
   const [awake, setAwake] = useState(false);
   const raceEnd = useRef<(time: number, metres: number) => void>(() => {});
+  const bank = useRef<(coins: number) => void>(() => {});
 
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
     let cancelled = false;
     let popId = 0;
+    let lineId = 0;
 
     (async () => {
       const signFont = getComputedStyle(document.documentElement).getPropertyValue("--font-sign").trim() || "serif";
@@ -145,12 +141,14 @@ export function SkateGame() {
             setPop({ id: ++popId, text: "Goal done!", points: 0 });
           },
           onPop: (text, points) => setPop({ id: ++popId, text, points }),
+          onLine: (text) => setLine({ id: ++lineId, text }),
           onOver: (r) => {
             const previous = loadBest(r.map);
             const record = r.score > previous;
             if (record) save(bestKey(r.map), String(r.score));
             setBest(Math.max(previous, r.score));
             setResult({ ...r, record });
+            bank.current(r.stats.coins);
             setPop(null);
             setScreen("over");
           },
@@ -159,14 +157,17 @@ export function SkateGame() {
             setTrouble(false);
           },
           onTrouble: () => setTrouble(true),
-          onRaceEnd: (time, metres) => {
+          onRaceEnd: (time, metres, coins) => {
             setPop(null);
+            bank.current(coins);
             raceEnd.current(time, metres);
           },
         },
         calm,
       );
       game.setMuted(savedMute);
+      const savedMemes = load(MEME_KEY) !== "0";
+      game.setMemes(savedMemes);
       gameRef.current = game;
       try {
         await game.setSkater(savedPerson);
@@ -182,9 +183,7 @@ export function SkateGame() {
       setGoalsDone(done);
       setBest(loadBest(savedMap.id));
       setMuted(savedMute);
-      const savedName = cleanName(load(NAME_KEY) ?? "");
-      setTyped(savedName);
-      setName(savedName);
+      setMemes(savedMemes);
       setScreen("start");
       setAwake(true);
     })().catch((error) => {
@@ -202,6 +201,7 @@ export function SkateGame() {
   const start = useCallback(() => {
     if (!gameRef.current?.start()) return;
     setPop(null);
+    setLine(null);
     setScreen("playing");
   }, []);
   const pick = useCallback((next: GameMap) => {
@@ -230,14 +230,6 @@ export function SkateGame() {
 
   // Racing with friends ----------------------------------------------------
 
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      const clean = cleanName(typed);
-      setName(clean);
-      if (awake) save(NAME_KEY, clean);
-    }, 500);
-    return () => clearTimeout(timer);
-  }, [typed, awake]);
   const follow = useCallback((road: MapId) => {
     const next = mapById(road);
     gameRef.current?.setMap(next);
@@ -248,7 +240,14 @@ export function SkateGame() {
     setPop(null);
     setScreen(next);
   }, []);
-  const room = useRaceRoom({ gameRef, awake, map, person, name, loaded: loading === null && !trouble, follow, show });
+  const player = rowId(device, person.id);
+  const mine = board.find((r) => r.id === player);
+  useEffect(() => {
+    bank.current = (coins) => record(person.id, coins);
+  }, [record, person]);
+  const room = useRaceRoom({
+    gameRef, awake, map, person, name: names[person.id] || person.name, player, coins: mine?.coins ?? 0, meet, loaded: loading === null && !trouble, follow, show,
+  });
   const { racing, finish } = room;
   useEffect(() => {
     raceEnd.current = finish;
@@ -269,6 +268,12 @@ export function SkateGame() {
     });
   }, []);
 
+  const toggleMemes = () => {
+    gameRef.current?.setMemes(!memes);
+    save(MEME_KEY, memes ? "0" : "1");
+    setMemes(!memes);
+  };
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
@@ -279,6 +284,7 @@ export function SkateGame() {
       if ((e.code === "KeyP" || e.code === "Escape") && !e.repeat) {
         if (screen === "playing" && racing) stepAside();
         else if (screen === "aside") stepBack();
+        else if (screen === "board") setScreen(boardFrom);
         else if (screen === "playing") pause();
         else if (screen === "paused") resume();
         return;
@@ -341,7 +347,7 @@ export function SkateGame() {
       window.removeEventListener("blur", pause);
       document.removeEventListener("visibilitychange", onHide);
     };
-  }, [screen, map, pick, pause, resume, toggleMute, racing, stepAside, stepBack]);
+  }, [screen, map, pick, pause, resume, toggleMute, racing, stepAside, stepBack, boardFrom]);
 
   const turbo = () => gameRef.current?.turbo();
 
@@ -390,6 +396,11 @@ export function SkateGame() {
   ) : (
     <p className="goal">All {GOALS.length} goals done.</p>
   );
+  const picker = <SkaterPicker person={person} onPick={pickSkater} names={typed} onRename={rename} />;
+  const openBoard = (from: "start" | "over") => {
+    setBoardFrom(from);
+    setScreen("board");
+  };
   const playing = screen === "playing";
   return (
     <main className="game">
@@ -409,6 +420,12 @@ export function SkateGame() {
         <ScoreBoard watch={watch} pop={pop} muted={muted} onMute={toggleMute} onPause={racing ? stepAside : pause} onTurbo={turbo} />
       )}
 
+      {line && (playing || screen === "over") && (
+        <p key={line.id} className="line" role="status">
+          {line.text}
+        </p>
+      )}
+
       {!playing && (
         <div className="tools corner">
           {screen !== "loading" && screen !== "unsupported" && screen !== "offline" && <MuteButton muted={muted} onClick={toggleMute} />}
@@ -422,7 +439,7 @@ export function SkateGame() {
             <RoadPicker map={map} onPick={pick} />
           </div>
           <div className="act">
-            <SkaterPicker person={person} onPick={pickSkater} />
+            {picker}
             {trouble ? (
               <>
                 <p role="alert">This road didn’t download. Check your internet connection.</p>
@@ -433,11 +450,17 @@ export function SkateGame() {
                 {loading === null ? "Start skating" : `Loading road, ${Math.round(loading * 100)}%`}
               </GoButton>
             )}
-            {RaceRoom.possible() && (
-              <button type="button" className="friends" onClick={room.create}>
-                Play with friends
+            <div className="others">
+              {RaceRoom.possible() && (
+                <button type="button" className="friends" onClick={room.create}>
+                  Play with friends
+                </button>
+              )}
+              <button type="button" className="plain" onClick={() => openBoard("start")}>
+                Coin leaderboard
               </button>
-            )}
+              <Coffee />
+            </div>
             {goalLine}
             <Controls />
             <a className="credits" href={`${BASE}/credits.txt`} target="_blank" rel="noreferrer">
@@ -453,10 +476,7 @@ export function SkateGame() {
           <RoomAct
             view={room.view}
             race={room.race}
-            person={person}
-            onPerson={pickSkater}
-            name={typed}
-            onName={setTyped}
+            picker={picker}
             loading={loading}
             onStart={room.start}
             onLeave={room.leave}
@@ -479,6 +499,12 @@ export function SkateGame() {
         </Tailgate>
       )}
 
+      {screen === "board" && (
+        <Tailgate key="board" best={best} onTop={setMenuTop}>
+          <CoinBoard board={board} player={player} onBack={() => setScreen(boardFrom)} />
+        </Tailgate>
+      )}
+
       {screen === "paused" && (
         <Tailgate key="paused" best={best} onTop={setMenuTop}>
           <div className="lead">
@@ -494,6 +520,9 @@ export function SkateGame() {
               </button>
               <button type="button" className="plain" onClick={chooseRoad}>
                 Change road
+              </button>
+              <button type="button" className="plain" onClick={toggleMemes}>
+                Meme sounds: {memes ? "on" : "off"}
               </button>
             </div>
           </div>
@@ -512,6 +541,13 @@ export function SkateGame() {
               <strong>{number.format(result.score)}</strong>
               {result.record ? ` points, your best on ${map.name}` : ` points on ${map.name}`}
             </p>
+            {result.stats.coins > 0 && (
+              <p className="haul">
+                <span className="coin-dot" aria-hidden="true" />
+                {number.format(result.stats.coins)} {result.stats.coins === 1 ? "coin" : "coins"}
+                {mine && result.stats.coins === mine.coins && `, your best. ${ordinal(board.indexOf(mine) + 1)} on the leaderboard`}
+              </p>
+            )}
             <dl className="stats">
               <div>
                 <dt>Distance</dt>
@@ -531,9 +567,15 @@ export function SkateGame() {
               </div>
             </dl>
             <GoButton onClick={start}>Skate again</GoButton>
-            <button type="button" className="plain" onClick={chooseRoad}>
-              Change road
-            </button>
+            <div className="others">
+              <button type="button" className="plain" onClick={chooseRoad}>
+                Change road
+              </button>
+              <button type="button" className="plain" onClick={() => openBoard("over")}>
+                Coin leaderboard
+              </button>
+              <Coffee />
+            </div>
           </div>
         </Tailgate>
       )}

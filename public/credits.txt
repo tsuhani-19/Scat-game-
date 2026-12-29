@@ -83,4 +83,5 @@ Public domain (CC0) from Poly Haven, https://polyhaven.com
   tree and the concrete road barriers.
 
 People
-  Microsoft Rocketbox avatars, MIT licence. See /skaters/LICENSE.txt
+  Skaters, riders and people on the pavement, and the way they walk and stand:
+  Microsoft Rocketbox avatars and animations, MIT licence. See /skaters/LICENSE.txt

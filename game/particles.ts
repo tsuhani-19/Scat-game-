@@ -1,6 +1,6 @@
 import * as THREE from "three";
 
-const COUNT = 520;
+const COUNT = 1000;
 
 interface Bit {
   p: THREE.Vector3;
@@ -62,8 +62,11 @@ export class Particles {
     };
   }
 
-  /** Throws up `count` bits. Dust hangs and is left behind; sparks fly and fall. `power` throws them further. */
-  burst(at: THREE.Vector3, count: number, color: number, dust: boolean, power = 1) {
+  /**
+   * `carried` moves them back with the road, metres a second; `big` swells them.
+   * Throws up `count` bits. Dust hangs and is left behind; sparks fly and fall. `power` throws them further.
+   */
+  burst(at: THREE.Vector3, count: number, color: number, dust: boolean, power = 1, { carried = 0, big = 1 } = {}) {
     const c = new THREE.Color(color);
     const colors = this.geometry.getAttribute("color") as THREE.BufferAttribute;
     for (let i = 0; i < count; i++) {
@@ -73,8 +76,9 @@ export class Particles {
       if (dust) bit.v.set((Math.random() - 0.5) * 1.6, 0.2 + Math.random() * 0.9, 1.5 + Math.random() * 3);
       else bit.v.set((Math.random() - 0.5) * 5, 0.8 + Math.random() * 3.4, (Math.random() - 0.2) * 5);
       bit.v.multiplyScalar(power);
-      bit.span = bit.life = dust ? 0.5 + Math.random() * 0.4 : (0.25 + Math.random() * 0.3) * power;
-      bit.size = dust ? 0.16 + Math.random() * 0.2 : 0.018 + Math.random() * 0.02;
+      bit.v.z += carried;
+      bit.span = bit.life = dust ? (0.5 + Math.random() * 0.4) * Math.sqrt(big) : (0.25 + Math.random() * 0.3) * power;
+      bit.size = dust ? (0.16 + Math.random() * 0.2) * big : 0.018 + Math.random() * 0.02;
       colors.setXYZ(this.next, c.r, c.g, c.b);
       this.next = (this.next + 1) % COUNT;
     }

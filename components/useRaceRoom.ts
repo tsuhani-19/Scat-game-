@@ -14,7 +14,13 @@ interface Options {
   awake: boolean;
   map: GameMap;
   person: Person;
+  /** What this player's skater is called. */
   name: string;
+  /** Their row on the coin leaderboard, and what it says. */
+  player: string;
+  coins: number;
+  /** Hears about everyone in the room. */
+  meet: (riders: Iterable<Rider>) => void;
   /** The chosen road can be skated. */
   loaded: boolean;
   /** Shows the road the host has picked. */
@@ -24,7 +30,7 @@ interface Options {
 }
 
 /** Joins this player's game to a room of friends. */
-export function useRaceRoom({ gameRef, awake, map, person, name, loaded, follow, show }: Options) {
+export function useRaceRoom({ gameRef, awake, map, person, name, player, coins, meet, loaded, follow, show }: Options) {
   const [view, setView] = useState<RoomView | null>(null);
   const [racing, setRacing] = useState(false);
   /** The last race this player was in, in this room. */
@@ -32,13 +38,13 @@ export function useRaceRoom({ gameRef, awake, map, person, name, loaded, follow,
   /** Who lined up for it. Anyone who turns up later waits for the next one. */
   const [field, setField] = useState<readonly string[]>([]);
   const room = useRef<RaceRoom | null>(null);
-  const me = useRef<Pick<Rider, "name" | "skater" | "road" | "phase">>({ name, skater: person.id, road: map.id, phase: "loading" });
+  const me = useRef<Pick<Rider, "name" | "skater" | "road" | "phase" | "player" | "coins">>({ name, skater: person.id, road: map.id, phase: "loading", player, coins });
 
   const phase = racing ? "racing" : loaded ? "ready" : "loading";
   useEffect(() => {
-    me.current = { name: name || person.name, skater: person.id, road: map.id, phase };
+    me.current = { name, skater: person.id, road: map.id, phase, player, coins };
     room.current?.update(me.current);
-  }, [name, person, map, phase]);
+  }, [name, person, map, phase, player, coins]);
 
   const begin = useCallback((start: Start, id: string) => {
     const game = gameRef.current;
@@ -61,6 +67,7 @@ export function useRaceRoom({ gameRef, awake, map, person, name, loaded, follow,
         if (room.current !== next) return;
         mine = now.me;
         setView(now);
+        meet(now.riders.values());
       },
       onStart: (start) => room.current === next && begin(start, mine),
       onMove: (id, move) => gameRef.current?.moveRival(id, move),
@@ -72,7 +79,7 @@ export function useRaceRoom({ gameRef, awake, map, person, name, loaded, follow,
     history.replaceState(null, "", `#room=${code}`);
     show("room");
     void next.join();
-  }, [begin, gameRef, show]);
+  }, [begin, gameRef, meet, show]);
 
   const create = useCallback(() => {
     const code = makeCode();

@@ -11,7 +11,7 @@ const KINDS = {
   dust: { count: 520, fall: 0.15, drift: 9, color: 0xf5d59a, size: 0.09, opacity: 0.75 },
   /** Streaks of air at turbo speed. */
   rush: { count: 130, fall: 0, drift: 0, color: 0xffffff, size: 0, opacity: 0.5 },
-  rain: { count: 620, fall: 24, drift: 0.8, color: 0xbcd0ff, size: 0, opacity: 0.42 },
+  rain: { count: 1100, fall: 24, drift: 0.8, color: 0xc8d4ee, size: 0, opacity: 0.2 },
 };
 
 /** Soft round dot, so nearby flakes are not squares. */
@@ -80,7 +80,7 @@ export class Weather {
         p[j + 2] = z;
       } else {
         // Rain falls in short lines; rushing air stretches along the road.
-        if (fall > 0) p.set([x, y, z, x, y + 0.6, z - speed * 0.02], j * 2);
+        if (fall > 0) p.set([x, y, z, x, y + 0.35 + (i % 5) * 0.12, z - speed * 0.02], j * 2);
         else p.set([x, y, z, x, y, z - speed * 0.07], j * 2);
       }
     }

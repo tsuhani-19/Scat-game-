@@ -8,7 +8,7 @@ import {
 import { SKATERS } from "./skaters.ts";
 
 const rider = (over: Partial<Rider> = {}): Rider => ({
-  name: "A", skater: "asha", host: false, since: 100, road: "sheher", phase: "ready", race: "r1", time: 0, metres: 0, ...over,
+  name: "A", skater: "asha", host: false, since: 100, road: "sheher", phase: "ready", race: "r1", time: 0, metres: 0, player: "", coins: 0, ...over,
 });
 
 test("a friend still on their old road is not ready for the host's", () => {

@@ -21,6 +21,10 @@ export class Sound {
   private roll: { gain: GainNode; filter: BiquadFilterNode } | null = null;
   private noise: AudioBuffer | null = null;
   private muted = false;
+  /** The funny sounds go through here, so a new run can cut them short. */
+  private stage: GainNode | null = null;
+  /** Whether to use the funny sounds. */
+  funny = true;
 
   /** Browsers only allow audio after a tap or key press, so call this from one. */
   unlock() {
@@ -53,6 +57,7 @@ export class Sound {
     this.ctx = ctx;
     this.out = out;
     this.noise = noise;
+    this.hush();
     this.roll = { gain, filter };
   }
 
@@ -102,6 +107,90 @@ export class Sound {
     source.stop(t + length);
   }
 
+  /** A note with a wobble, for anything that should sound played rather than beeped. */
+  private play(freq: number, at: number, length: number, volume: number, {
+    type = "sawtooth", slideTo = freq, wobble = 5.5, depth = 0.012, bright = 2400, attack = 0.07,
+  }: { type?: OscillatorType; slideTo?: number; wobble?: number; depth?: number; bright?: number; attack?: number } = {}) {
+    if (!this.ctx || !this.stage) return;
+    const { ctx } = this;
+    const t = ctx.currentTime + at;
+    const osc = ctx.createOscillator();
+    osc.type = type;
+    osc.frequency.setValueAtTime(freq, t);
+    osc.frequency.exponentialRampToValueAtTime(slideTo, t + length);
+    const shake = ctx.createOscillator();
+    const by = ctx.createGain();
+    shake.frequency.value = wobble;
+    by.gain.value = freq * depth;
+    shake.connect(by).connect(osc.frequency);
+    const filter = ctx.createBiquadFilter();
+    filter.type = "lowpass";
+    filter.frequency.value = bright;
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0, t);
+    gain.gain.linearRampToValueAtTime(volume, t + attack);
+    gain.gain.setValueAtTime(volume, t + length * 0.7);
+    gain.gain.linearRampToValueAtTime(0, t + length);
+    osc.connect(filter).connect(gain).connect(this.stage);
+    for (const o of [osc, shake]) {
+      o.start(t);
+      o.stop(t + length + 0.02);
+    }
+  }
+
+  /** Cuts the funny sounds short. */
+  hush() {
+    this.stage?.disconnect();
+    if (!this.ctx || !this.out) return;
+    this.stage = this.ctx.createGain();
+    this.stage.connect(this.out);
+  }
+
+  /** After a crash: a violin weeps, a trombone gives up, or nobody says a word. */
+  mourn(which = Math.floor(Math.random() * 3)) {
+    if (!this.funny) return;
+    this.hush();
+    const from = 0.45;
+    if (which === 0) {
+      const tune = [[659, 0, 0.55], [587, 0.5, 0.3], [523, 0.75, 0.3], [494, 1, 0.55], [415, 1.5, 0.45], [440, 1.9, 1.4]];
+      for (const [freq, at, length] of tune) {
+        this.play(freq, from + at, length, 0.28);
+        this.play(freq * 1.004, from + at, length, 0.15);
+      }
+      this.play(220, from, 1.55, 0.07, { bright: 900 });
+      this.play(165, from + 1.5, 0.45, 0.07, { bright: 900 });
+      this.play(220, from + 1.9, 1.4, 0.07, { bright: 900 });
+    } else if (which === 1) {
+      [311, 294, 277].forEach((freq, i) => this.play(freq, from + i * 0.42, 0.38, 0.34, { bright: 1000, depth: 0.004 }));
+      this.play(262, from + 1.26, 1.4, 0.36, { bright: 1000, slideTo: 233, wobble: 6.5, depth: 0.045 });
+    } else {
+      // The record stops, and then there are only crickets.
+      this.play(740, from, 0.4, 0.26, { slideTo: 55, wobble: 21, depth: 0.25, attack: 0.01 });
+      for (let i = 0; i < 4; i++) {
+        for (let k = 0; k < 3; k++) this.play(4300, from + 0.8 + i * 0.55 + k * 0.06, 0.045, 0.09, { type: "sine", bright: 9000, attack: 0.01 });
+      }
+    }
+  }
+
+  /** Each push while speeding up is a step higher. `share` runs from 0 to 1. */
+  rev(share: number) {
+    if (!this.funny) return;
+    const freq = 196 * 2 ** (share * 1.5);
+    this.play(freq, 0, 0.09, 0.09, { type: "square", attack: 0.01, depth: 0 });
+    this.play(freq * 1.5, 0.08, 0.14, 0.09, { type: "square", attack: 0.01, depth: 0 });
+  }
+
+  /** Flat out: a dhol. */
+  dhol() {
+    if (!this.funny) return;
+    // Low side, high side, or both together.
+    [..."D.tDt.D.tDttDDD"].forEach((hit, i) => {
+      const at = i * 0.105;
+      if (hit === "D") this.play(150, at, 0.2, 0.36, { type: "sine", slideTo: 58, attack: 0.005, depth: 0 });
+      if (hit !== ".") this.play(hit === "D" ? 420 : 640, at, 0.05, 0.13, { type: "triangle", attack: 0.004, depth: 0 });
+    });
+  }
+
   horn(kind: VehicleKind) {
     const [low, high, length] = HORNS[kind];
     this.tone(low, 0, length, 0.09, "sawtooth");
@@ -113,6 +202,11 @@ export class Sound {
     this.tone(base * 1.5, 0.06, 0.13, 0.12, "triangle");
   }
   jump() {
+    if (this.funny) {
+      // A spring.
+      this.play(240, 0, 0.42, 0.24, { type: "triangle", slideTo: 560, wobble: 24, depth: 0.22, attack: 0.01 });
+      return;
+    }
     this.tone(260, 0, 0.2, 0.14, "sine", 620);
   }
   /** A shoe scraping back along the road. */

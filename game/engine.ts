@@ -26,11 +26,12 @@ import {
   type VehicleKind,
 } from "./planner.ts";
 import { RAMP_LENGTH, RAMP_RISE, buildHazards, buildPickups, type PropKind } from "./props.ts";
+import { Chooser, Voice, type Moment } from "./memes.ts";
 import type { Move } from "./race.ts";
 import { ALL_TRICKS, Rival, finishLine } from "./rival.ts";
 import { Skater } from "./skater.ts";
 import { Film, untone } from "./film.ts";
-import { Flashes, Flock, Splashes, Storm } from "./life.ts";
+import { Drift, Kites, Flashes, Flock, Splashes, Storm } from "./life.ts";
 import { GROUND_TRICKS, RAMP_TRICKS, type Trick } from "./tricks.ts";
 import { Particles } from "./particles.ts";
 import type { Person } from "./skaters.ts";
@@ -94,13 +95,15 @@ export interface Result {
 export interface GameEvents {
   onHud(hud: Hud): void;
   onPop(text: string, points: number): void;
+  /** The skater says something. */
+  onLine(caption: string): void;
   onOver(result: Result): void;
   /** How much of a road has loaded, 0 to 1, then null once it is ready. */
   onLoad(share: number | null): void;
   /** A road could not be loaded. */
   onTrouble(): void;
   /** This player's race is over. `time` is in milliseconds, or 0 if they ran out of time. */
-  onRaceEnd(time: number, metres: number): void;
+  onRaceEnd(time: number, metres: number, coins: number): void;
 }
 
 type Mode = "demo" | "playing" | "paused" | "crashed";
@@ -176,7 +179,8 @@ interface World {
   props: Record<PropKind, Part[]>;
 }
 
-const DUST = { dry: 0xb0a48f, snow: 0xe6edf6, wet: 0x6c6a78, spark: 0xffc46a };
+const NO_SUN = new THREE.Color(0);
+const DUST = { dry: 0xb0a48f, snow: 0xe6edf6, wet: 0x6c6a78, spark: 0xffc46a, smoke: 0x4d4944, sand: 0xc79f6e, spray: 0x9aa2b6 };
 
 export class Game {
   private readonly renderer: THREE.WebGLRenderer;
@@ -200,6 +204,11 @@ export class Game {
   private race: { length: number; offAt: number; lastCallAt: number; over: boolean } | null = null;
   private line: THREE.Group | null = null;
   private readonly sound = new Sound();
+  private readonly voice = new Voice();
+  private readonly chooser = new Chooser();
+  private muted = false;
+  /** Already cheered for going flat out. */
+  private flatOut = false;
   private readonly pickups = buildPickups();
   private readonly freeProps = new Map<PropKind, THREE.Object3D[]>();
   private readonly particles = new Particles();
@@ -209,6 +218,8 @@ export class Game {
   private flock: Flock | null = null;
   private storm: Storm | null = null;
   private splashes: Splashes | null = null;
+  private kites: Kites | null = null;
+  private leaves: Drift | null = null;
 
   private mode: Mode = "demo";
   private planner: TrafficPlanner;
@@ -292,6 +303,8 @@ export class Game {
   private period = 1 / 60;
   /** Pictures that came late lately, and how many to wait before judging again. */
   private late = 0;
+  /** How things were before quality was last lowered, to see whether that helped. */
+  private before: { late: number; sharpness: number; quality: number; budget: number } | null = null;
   private settling = 90;
   /** What the last cut in quality was meant to cure. Null once cuts are known not to help. */
   /** Milliseconds a picture may take. Shrinks whenever real play turns out slower than the quick test. */
@@ -481,7 +494,13 @@ export class Game {
   /** The same for the few things that belong to every road but are not always in view. */
   private rehearseExtras() {
     const hidden: THREE.Object3D[] = [];
+    // Kites and the like may be out of the camera's sight just now, but must be ready all the same.
+    const culled: THREE.Object3D[] = [];
     this.scene.traverse((o) => {
+      if (o.frustumCulled && o !== this.world?.street.root) {
+        culled.push(o);
+        o.frustumCulled = false;
+      }
       if (o.visible || o === this.world?.street.root) return;
       hidden.push(o);
       o.visible = true;
@@ -489,6 +508,7 @@ export class Game {
     this.coins.count = 1;
     this.film.prime(this.scene, this.camera);
     for (const o of hidden) o.visible = false;
+    for (const o of culled) o.frustumCulled = true;
   }
 
   /** Finds out how fast the graphics card draws this road, and picks a sharpness it can keep up with. */
@@ -497,7 +517,7 @@ export class Game {
     this.film.quality = 2;
     this.sharpness = 0;
     this.resize();
-    const take = { travel: 0.3, rider: new THREE.Vector3(0, 0.85, 0), punch: 0, time: 0 };
+    const take = { travel: 0.3, rider: new THREE.Vector3(0, 0.85, 0), punch: 0, time: 0, sun: { way: new THREE.Vector3(0.1, 0.2, -1), hue: this.world?.sky.glare ?? NO_SUN } };
     for (let tries = 0; tries < 3; tries++) {
       const cost = this.film.time(this.scene, this.camera, take);
       if (cost <= this.budget) return;
@@ -540,6 +560,8 @@ export class Game {
     for (const kind of ["pothole", "breaker"] as const) {
       for (const { geometry, material } of world.props[kind]) {
         geometry.dispose();
+        // Painted for this road alone. Photographs are shared, and freed by `tidy`.
+        for (const picture of picturesOf(material)) if (picture instanceof THREE.CanvasTexture) picture.dispose();
         material.dispose();
       }
     }
@@ -621,6 +643,7 @@ export class Game {
     if (!this.ready()) return false;
     this.race = null;
     this.sound.unlock();
+    this.voice.unlock();
     this.reset();
     this.mode = "playing";
     this.sendHud();
@@ -628,7 +651,8 @@ export class Game {
   }
 
   /** Sets the light, haze and weather for the current map. */
-  private dress({ map, light }: World) {
+  private dress({ map, light, sky }: World) {
+    sky.use();
     this.sun.color.set(map.light.sun);
     this.sun.intensity = map.light.sunPower;
     this.scene.environment = light.texture;
@@ -650,7 +674,11 @@ export class Game {
     this.storm = map.weather === "rain" && !this.calm ? new Storm() : null;
     this.splashes?.dispose();
     this.splashes = map.weather === "rain" ? new Splashes() : null;
-    for (const thing of [this.flock, this.storm, this.splashes]) if (thing) this.scene.add(thing.object);
+    this.kites?.dispose();
+    this.kites = Kites.fly(map.id) ? new Kites(map.id) : null;
+    this.leaves?.dispose();
+    this.leaves = Drift.blows(map.id) && !this.calm ? new Drift(map.id) : null;
+    for (const thing of [this.flock, this.storm, this.splashes, this.kites, this.leaves]) if (thing) this.scene.add(thing.object);
     const { weather } = map;
     if (this.weather) {
       this.weather.object.removeFromParent();
@@ -698,6 +726,9 @@ export class Game {
     this.helmet = false;
     this.overSent = false;
     this.closeSide = [-9, -9];
+    this.flatOut = false;
+    this.sound.hush();
+    this.voice.hush();
     this.skater.reset();
   }
 
@@ -765,6 +796,7 @@ export class Game {
   /** On a phone one tap does the useful thing: a push, or a trick in the air. */
   tap() {
     if (this.skipFall()) return;
+    this.voice.unlock();
     if (this.airTime >= 0) this.flip();
     else this.push();
   }
@@ -779,6 +811,7 @@ export class Game {
     this.shake = Math.max(this.shake, 0.5);
     this.sound.turbo();
     this.events.onPop("Turbo", 0);
+    this.react("turbo");
     return true;
   }
 
@@ -803,6 +836,8 @@ export class Game {
     this.mode = "paused";
     this.pushHeld = this.brakeHeld = false;
     this.sound.rolling(0, 0);
+    this.sound.hush();
+    this.voice.hush();
     return true;
   }
 
@@ -814,7 +849,27 @@ export class Game {
   }
 
   setMuted(muted: boolean) {
+    this.muted = muted;
     this.sound.setMuted(muted);
+    if (muted) this.voice.hush();
+  }
+
+  /** Turns the funny sounds and lines on or off. */
+  setMemes(on: boolean) {
+    this.sound.funny = on;
+    if (on) return;
+    this.sound.hush();
+    this.voice.hush();
+  }
+
+  /** The skater may have something to say about this. */
+  private react(moment: Moment, cause?: CrashCause) {
+    if (!this.sound.funny) return;
+    const line = this.chooser.pick(moment, performance.now() / 1000, cause);
+    if (!line) return;
+    this.events.onLine(line[1]);
+    // The crash itself comes first.
+    if (!this.muted) this.voice.say(line[0], moment === "crash", moment === "crash" ? 0.55 : 0.1);
   }
 
   dispose() {
@@ -822,6 +877,7 @@ export class Game {
     cancelAnimationFrame(this.frame);
     window.removeEventListener("resize", this.resize);
     this.sound.dispose();
+    this.voice.hush();
     this.scene.traverse((o) => {
       if (!(o instanceof THREE.Mesh)) return;
       o.geometry.dispose();
@@ -832,7 +888,7 @@ export class Game {
     });
     this.leave();
     for (const rival of this.rivals.values()) rival.dispose();
-    for (const thing of [this.flock, this.storm, this.splashes, this.flashes, this.film]) thing?.dispose();
+    for (const thing of [this.flock, this.storm, this.splashes, this.kites, this.leaves, this.flashes, this.film]) thing?.dispose();
     this.pmrem.dispose();
     this.renderer.dispose();
   }
@@ -862,6 +918,7 @@ export class Game {
       travel: Math.max(0, this.s - this.travelledBefore),
       rider: this.skater.root.position.clone().add(new THREE.Vector3(0, 0.85, 0)),
       punch: this.punch,
+      sun: { way: this.sunWay, hue: this.world?.sky.glare ?? NO_SUN },
       time: now / 1000,
     });
     this.travelledBefore = this.s;
@@ -1001,7 +1058,7 @@ export class Game {
     this.turboUntil = 0;
     this.sound.rolling(0, 0);
     if (there) this.sound.goal();
-    this.events.onRaceEnd(there ? Math.max(1, Math.round(now - race.offAt)) : 0, Math.floor(Math.min(this.s, race.length)));
+    this.events.onRaceEnd(there ? Math.max(1, Math.round(now - race.offAt)) : 0, Math.floor(Math.min(this.s, race.length)), this.stats.coins);
   }
 
   private raceHud(): RaceHud | null {
@@ -1034,7 +1091,10 @@ export class Game {
       const before = this.pushTime;
       this.pushTime += dt;
       // The speed comes while the foot is on the road.
-      if (before < PUSH_TIME * 0.25 && this.pushTime >= PUSH_TIME * 0.25) this.sound.push();
+      if (before < PUSH_TIME * 0.25 && this.pushTime >= PUSH_TIME * 0.25) {
+        this.sound.push();
+        if (live) this.sound.rev((this.pace - PACE_MIN) / (PACE_MAX - PACE_MIN));
+      }
       if (this.pushTime > PUSH_TIME * 0.25 && this.pushTime < PUSH_TIME * 0.65) {
         this.pace += (PUSH_GAIN / (PUSH_TIME * 0.4)) * dt;
       }
@@ -1046,6 +1106,12 @@ export class Game {
     // Left alone, it drifts back to the speed of the road.
     else this.pace += this.pace > 1 ? -Math.min(dt * 0.04, this.pace - 1) : Math.min(dt * 0.25, 1 - this.pace);
     this.pace = THREE.MathUtils.clamp(this.pace, PACE_MIN, PACE_MAX);
+    // Holding the key stops just short of the very top.
+    if (!this.flatOut && live && this.mode === "playing" && this.pace > PACE_MAX - PUSH_GAIN * 0.6) {
+      this.flatOut = true;
+      this.sound.dhol();
+      this.react("speed");
+    } else if (this.pace < 1.2) this.flatOut = false;
   }
 
   private finish() {
@@ -1255,6 +1321,21 @@ export class Game {
     return Math.min(SIZE[kind].len, (entry.mesh?.userData.long as number | undefined) ?? Infinity);
   }
 
+  /** Exhaust from the back, and whatever the wheels throw up from the road. */
+  private trail(entry: Entry, kind: VehicleKind, x: number, dt: number, speed: number) {
+    const { w } = SIZE[kind];
+    const heavy = kind === "bus" || kind === "truck" || kind === "tractor";
+    const loose = this.map.weather === "rain" ? DUST.spray : this.map.weather === "snow" ? DUST.snow : this.map.weather === "dust" ? DUST.sand : 0;
+    const puff = (color: number, across: number, up: number, back: number, big: number) => {
+      const z = entry.z - this.lengthOf(entry, kind) * back;
+      const road = roadAt(-z);
+      const at = new THREE.Vector3(road.x + Math.cos(road.turn) * (x + across), road.y + up, -road.ahead + Math.sin(road.turn) * (x + across));
+      this.particles.burst(at, 1, color, true, 0.6, { carried: speed * 0.92, big });
+    };
+    if (Math.random() < dt * (heavy ? 16 : 5)) puff(DUST.smoke, w * 0.3, heavy ? 0.55 : 0.3, 1.02, heavy ? 2.4 : 1.2);
+    if (loose && Math.random() < dt * (heavy ? 34 : 22)) puff(loose, (Math.random() < 0.5 ? -0.5 : 0.5) * w, 0.12, 0.25 + Math.random() * 0.8, heavy ? 3.2 : 2.2);
+  }
+
   private updateVehicle(entry: Entry, kind: VehicleKind, x: number, dt: number, speed: number) {
     const { item } = entry;
     // Camels sway as they walk.
@@ -1272,6 +1353,7 @@ export class Game {
       entry.mesh.rotation.z = Math.sin(wobble * 0.53) * 0.007;
       entry.mesh.rotation.x = (entry.dive * 0.11 + Math.sin(wobble * 0.8) * 0.012) / SIZE[kind].len;
     }
+    if (kind !== "camel" && entry.z > -70 && this.mode !== "crashed") this.trail(entry, kind, x, dt, speed);
     if (this.mode !== "playing") return;
     const len = this.lengthOf(entry, kind);
     const dx = x - this.x;
@@ -1384,6 +1466,7 @@ export class Game {
       this.fuel = Math.min(1, this.fuel + 0.15);
       this.sound.launch();
       this.events.onPop("Big air", 0);
+      this.react("ramp");
     }
   }
 
@@ -1434,6 +1517,7 @@ export class Game {
         this.helmet = true;
         this.skater.setHelmet(true);
         this.events.onPop("Helmet on", 0);
+        this.react("cap");
       } else if (kind === "turbo") {
         const burning = this.time < this.turboUntil;
         if (burning) this.turboUntil = this.time + TURBO_TIME;
@@ -1467,6 +1551,7 @@ export class Game {
       this.sound.bump();
       this.burst(at, 24, 0xd2571a);
       this.events.onPop("Helmet saved you", 0);
+      this.react("saved");
       return;
     }
     this.cause = cause;
@@ -1480,6 +1565,8 @@ export class Game {
     if (this.race) this.orbitRoom = 0;
     this.sound.rolling(0, 0);
     this.sound.crash();
+    this.sound.mourn();
+    this.react("crash", cause);
     this.burst(at.clone().setZ(-0.3), 70, DUST.spark, 1.9);
     this.burst(at.setY(0.2), 40, this.dust(), 1.5);
     this.sendHud();
@@ -1573,6 +1660,8 @@ export class Game {
     this.particles.update(dt);
     this.flashes.update(dt);
     this.splashes?.update(dt, this.s);
+    this.kites?.update(this.s, clock.value);
+    this.leaves?.update(this.s, clock.value);
     if (this.flock?.update(dt, this.s, speed, this.time) && this.mode === "playing") this.sound.flutter();
     if (this.storm) {
       const glow = this.storm.update(dt, () => this.mode === "playing" && this.sound.thunder());
@@ -1747,13 +1836,29 @@ export class Game {
   private easeQuality(real: number) {
     if (real > 0.4 || real === 0) return;
     this.late += ((real > this.period * 1.5 ? 1 : 0) - this.late) / 60;
-    if (--this.settling > 0 || this.late < 0.2) return;
+    if (--this.settling > 0) return;
+    const { before } = this;
+    this.before = null;
+    if (before && this.late > before.late * 0.75) {
+      // It made no difference, so something else is keeping this computer busy. Give the picture back.
+      this.sharpness = before.sharpness;
+      this.film.quality = before.quality;
+      this.budget = before.budget;
+      this.resize();
+      this.settling = 1800;
+      return;
+    }
+    if (this.late < 0.2) return;
+    this.before = { late: this.late, sharpness: this.sharpness, quality: this.film.quality, budget: this.budget };
     if (this.sharpness > 0.76) {
       this.sharpness = Math.max(0.75, this.sharpness * 0.85);
       this.resize();
     } else if (this.film.quality > 0) {
       this.film.quality--;
-    } else return;
+    } else {
+      this.before = null;
+      return;
+    }
     this.settling = 150;
     this.budget *= 0.85;
   }

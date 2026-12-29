@@ -181,6 +181,26 @@ void main() {
   gl_FragColor = vec4(c / 4.0, 0.8);
 }`;
 
+/** How much open sky lies between each dot and the sun: light shafts, wherever something stands in the way. */
+const RAYS = `
+varying vec2 vUv;
+uniform vec2 uSunAt;
+uniform float uWide;
+${SEEN}
+void main() {
+  vec2 way = (uSunAt - vUv) * 0.88;
+  float t = dither(gl_FragCoord.xy) / 14.0;
+  float light = 0.0;
+  for (int i = 0; i < 14; i++) {
+    vec2 uv = vUv + way * t;
+    vec2 off = (uv - uSunAt) * vec2(uWide, 1.0);
+    if (farAt(uv) > 400.0) light += exp(-dot(off, off) * 7.0);
+    t += 1.0 / 14.0;
+  }
+  vec2 off = (vUv - uSunAt) * vec2(uWide, 1.0);
+  gl_FragColor = vec4(vec3(light / 14.0 * exp(-dot(off, off) * 0.9)), 1.0);
+}`;
+
 const FINISH = `
 varying vec2 vUv;
 uniform sampler2D uShot;
@@ -197,6 +217,10 @@ uniform float uPunch;
 uniform float uTime;
 uniform float uGrain;
 uniform float toneMappingExposure;
+uniform sampler2D uRays;
+uniform vec2 uSunAt;
+uniform vec3 uSunHue;
+uniform float uWide;
 ${SEEN}
 #define saturate(a) clamp(a, 0.0, 1.0)
 vec3 fit(vec3 v) { return (v * (v + 0.0245786) - 0.000090537) / (v * (0.983729 * v + 0.4329510) + 0.238081); }
@@ -254,8 +278,28 @@ void main() {
     c = c * mix(1.0, shade.a, 0.85) + shade.rgb;
   }
   c += texture2D(uGlow, vUv).rgb * uGlowing;
+  if (uSunHue.r > 0.0) {
+    c += uSunHue * texture2D(uRays, vUv).r;
+    // Light bouncing about inside the lens, on the far side of the middle from the sun.
+    float open = texture2D(uRays, clamp(uSunAt, 0.01, 0.99)).r * smoothstep(0.75, 0.45, max(abs(uSunAt.x - 0.5), abs(uSunAt.y - 0.5)));
+    if (open > 0.02) {
+      vec2 wide = vec2(uWide, 1.0);
+      vec2 axis = 0.5 - uSunAt;
+      float a = length((vUv - uSunAt - axis * 1.45) * wide);
+      float b = length((vUv - uSunAt - axis * 1.95) * wide);
+      float d = length((vUv - uSunAt - axis * 0.62) * wide);
+      vec3 ghosts = vec3(0.35, 0.8, 0.55) * smoothstep(0.055, 0.045, a) * 0.05 + vec3(0.9, 0.5, 0.3) * smoothstep(0.12, 0.1, b) * (0.3 + 6.0 * b) * 0.04
+        + vec3(0.5, 0.6, 1.0) * smoothstep(0.03, 0.022, d) * 0.07;
+      c += uSunHue * ghosts * open;
+    }
+  }
   c *= 1.0 - smoothstep(0.12, 0.75, dot(mid, mid) * 1.5) * 0.32;
   c = tone(c);
+  // Graded like a film print: cool in the shadows, warm in the light, and a little more contrast.
+  float level = dot(c, vec3(0.2126, 0.7152, 0.0722));
+  c *= mix(vec3(0.95, 1.0, 1.07), vec3(1.04, 1.0, 0.95), smoothstep(0.02, 0.5, level));
+  c = max(vec3(0.0), mix(vec3(level), c, 1.12));
+  c = mix(c, c * c * (3.0 - 2.0 * c), 0.16);
   c = mix(c * 12.92, 1.055 * pow(max(c, 0.0), vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c));
   float noise = fract(sin(dot(gl_FragCoord.xy + fract(uTime) * 61.0, vec2(12.9898, 78.233))) * 43758.5453) - 0.5;
   // Never less than the last step of a screen, which also hides banding in the sky.
@@ -270,6 +314,8 @@ export interface Take {
   /** 0 to 1: a jolt that pulls the colours apart. */
   punch: number;
   time: number;
+  /** Which way the sun is, and the light it throws into the lens. Black for none. */
+  sun: { way: THREE.Vector3; hue: THREE.Color };
 }
 
 export interface FilmLook {
@@ -293,6 +339,8 @@ export class Film {
   });
   private readonly shade = this.sheet();
   private readonly smooth = this.sheet();
+  private readonly rays = new THREE.WebGLRenderTarget(4, 4, { depthBuffer: false });
+  private readonly spot = new THREE.Vector3();
   private readonly glow = Array.from({ length: LEVELS }, () => new THREE.WebGLRenderTarget(4, 4, { ...LIGHT, depthBuffer: false }));
   private readonly quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2));
   private readonly eye = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
@@ -302,7 +350,7 @@ export class Film {
   private wet = 0;
   /** What every pass needs to work out where a dot is. */
   private readonly seen: { uDepth: THREE.IUniform; uDots: THREE.IUniform<THREE.Vector2>; uLens: THREE.IUniform<THREE.Vector4>; uRange: THREE.IUniform<THREE.Vector2> };
-  private readonly passes: Record<"shade" | "smooth" | "bright" | "down" | "rise" | "finish", THREE.ShaderMaterial>;
+  private readonly passes: Record<"shade" | "smooth" | "bright" | "down" | "rise" | "rays" | "finish", THREE.ShaderMaterial>;
 
   constructor(private readonly renderer: THREE.WebGLRenderer, private readonly calm: boolean) {
     this.works = renderer.extensions.has("EXT_color_buffer_float");
@@ -323,7 +371,9 @@ export class Film {
       bright: pass(BRIGHT, { ...seen, ...shot, ...texel(), uFloor: { value: 1 } }),
       down: pass(DOWN, { ...texel(), uFrom: { value: null } }),
       rise: pass(RISE, { ...texel(), uFrom: { value: null } }),
+      rays: pass(RAYS, { ...seen, ...texel(), uSunAt: { value: new THREE.Vector2() }, uWide: { value: 1 } }),
       finish: pass(FINISH, {
+        uRays: { value: this.rays.texture }, uSunAt: { value: new THREE.Vector2() }, uSunHue: { value: new THREE.Color(0) }, uWide: { value: 1 },
         ...seen, ...shot, uShade: { value: this.smooth.texture }, uGlow: { value: this.glow[0].texture },
         uWorld: { value: new THREE.Matrix4() }, uBefore: { value: this.before }, uRider: { value: new THREE.Vector4() },
         uTravel: { value: 0 }, uShutter: { value: 0 }, uGlowing: { value: 0 }, uDeep: { value: 0 }, uPunch: { value: 0 },
@@ -343,6 +393,7 @@ export class Film {
     const half = (n: number, by: number) => Math.max(2, Math.floor(n / by));
     for (const sheet of [this.shade, this.smooth]) sheet.setSize(half(x, 2), half(y, 2));
     this.glow.forEach((sheet, i) => sheet.setSize(half(x, 2 ** (i + 2)), half(y, 2 ** (i + 2))));
+    this.rays.setSize(half(x, 4), half(y, 4));
     this.seen.uDots.value.set(x, y);
     this.fresh = true;
   }
@@ -432,6 +483,20 @@ export class Film {
     for (let i = LEVELS - 1; i > 0; i--) this.pass(passes.rise, glow[i - 1], glow[i]);
 
     const u = passes.finish.uniforms;
+    // Where the sun is in the picture. It fades out as it leaves, and there is none behind the camera.
+    const { spot } = this;
+    spot.copy(take.sun.way).transformDirection(camera.matrixWorldInverse);
+    const ahead = -spot.z;
+    spot.applyMatrix4(camera.projectionMatrix);
+    const [x, y] = [spot.x / 2 + 0.5, spot.y / 2 + 0.5];
+    const near = ahead > 0.1 ? 1 - THREE.MathUtils.smoothstep(Math.max(Math.abs(spot.x), Math.abs(spot.y)), 1, 2.1) : 0;
+    u.uSunHue.value.copy(take.sun.hue).multiplyScalar(near);
+    u.uWide.value = passes.rays.uniforms.uWide.value = this.shot.width / this.shot.height;
+    if (u.uSunHue.value.r > 0) {
+      u.uSunAt.value.set(x, y);
+      passes.rays.uniforms.uSunAt.value.set(x, y);
+      this.pass(passes.rays, this.rays, this.rays);
+    }
     u.uWorld.value.copy(camera.matrixWorld);
     u.uRider.value.set(take.rider.x, take.rider.y, take.rider.z, 1.15);
     u.uTravel.value = take.travel;
@@ -450,7 +515,7 @@ export class Film {
     this.shot.depthTexture?.dispose();
     this.tiny?.depthTexture?.dispose();
     this.tiny?.dispose();
-    for (const sheet of [this.shot, this.shade, this.smooth, ...this.glow]) sheet.dispose();
+    for (const sheet of [this.shot, this.shade, this.smooth, this.rays, ...this.glow]) sheet.dispose();
     for (const material of Object.values(this.passes)) material.dispose();
     this.quad.geometry.dispose();
   }

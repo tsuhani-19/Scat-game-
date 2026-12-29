@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import type { Model } from "./assets.ts";
-import { onRoad, type Look } from "./build.ts";
+import { clock, onRoad, type Look } from "./build.ts";
 
 /** Scenery repeats after this many metres. */
 export const LOOP = 300;
@@ -22,6 +22,8 @@ export interface Spot {
   y?: number;
   yaw?: number;
   size?: number | [number, number, number];
+  /** Metres a second it moves along the road. */
+  pace?: number;
 }
 
 export interface Skin {
@@ -38,7 +40,7 @@ export interface Skin {
 export class Batch {
   readonly root = new THREE.Group();
   /** `z` is where a copy was last sent to the graphics card, `now` where it should be. */
-  private readonly spots: { at: number; matrix: Float32Array; ahead: number; set: number; z: number; now: number }[];
+  private readonly spots: { at: number; pace: number; matrix: Float32Array; ahead: number; set: number; z: number; now: number }[];
   /** How far the skater had come at that time. */
   private origin = 0;
   private readonly sets: { matrices: THREE.InstancedBufferAttribute; meshes: THREE.InstancedMesh[] }[] = [];
@@ -57,10 +59,10 @@ export class Batch {
       ahead = Math.max(ahead, -min.z);
       round = Math.max(round, Math.hypot(Math.max(-min.x, max.x), Math.max(-min.z, max.z)));
     }
-    this.spots = spots.map(({ at, x, y = 0, yaw = 0, size = 1 }) => {
+    this.spots = spots.map(({ at, x, y = 0, yaw = 0, size = 1, pace = 0 }) => {
       const scale = typeof size === "number" ? new THREE.Vector3(size, size, size) : new THREE.Vector3(...size);
       m.compose(new THREE.Vector3(x, y, 0), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw), scale);
-      return { at, matrix: new Float32Array(m.elements), ahead: (yaw ? round : ahead) * Math.max(scale.x, scale.z), set: -2, z: 0, now: 0 };
+      return { at, pace, matrix: new Float32Array(m.elements), ahead: (yaw ? round : ahead) * Math.max(scale.x, scale.z), set: -2, z: 0, now: 0 };
     });
     for (const casts of options.shadow ? [true, false] : [false]) {
       const matrices = new THREE.InstancedBufferAttribute(new Float32Array(spots.length * 16), 16);
@@ -88,7 +90,7 @@ export class Batch {
     let slid = s - this.origin;
     let changed = false;
     for (const spot of this.spots) {
-      const z = BEHIND - ((((spot.at - s + BEHIND) % LOOP) + LOOP) % LOOP);
+      const z = BEHIND - ((((spot.at + spot.pace * clock.value - s + BEHIND) % LOOP) + LOOP) % LOOP);
       const set = -z > reach || z - spot.ahead > (split ? SHADOW_GONE : GONE) ? -1 : split && z < -SHADOWS ? 1 : 0;
       if (set !== spot.set || (set >= 0 && Math.abs(z - spot.z - slid) > 0.001)) changed = true;
       spot.set = set;
@@ -130,8 +132,10 @@ export function undress(used: Set<THREE.Material>) {
 }
 
 /** A model's parts, ready to stand by the road. Materials are shared between roads that look alike. */
-export function skins(model: Model, look: Look = {}): Skin[] {
+export function skins(model: Model, shared: Look = {}): Skin[] {
   return model.parts.map(({ geometry, material }) => {
+    // This one has pale walls.
+    const look = shared.panes && material.name === "Building_1" ? { ...shared, pale: 0.5 } : shared;
     const key = `${material.uuid} ${JSON.stringify(look)}`;
     let copy = dressed.get(key);
     if (!copy) {
@@ -151,12 +155,12 @@ const card = new THREE.PlaneGeometry(1, 1).translate(0, 0.5, 0);
   for (let i = 0; i < normal.count; i++) normal.setXYZ(i, 0, 0.75, 0.66);
 }
 
-export function cardSkin(map: THREE.Texture, look: Look = {}, brightness = 1.4): Skin {
+export function cardSkin(map: THREE.Texture, look: Look = {}, brightness = 1.15): Skin {
   return {
     geometry: card,
     material: onRoad(
       new THREE.MeshStandardMaterial({
-        map, color: new THREE.Color(brightness, brightness, brightness), alphaTest: 0.42, alphaToCoverage: true, side: THREE.DoubleSide, roughness: 0.95 }),
+        map, color: new THREE.Color(brightness, brightness * 0.98, brightness * 0.68), alphaTest: 0.42, alphaToCoverage: true, side: THREE.DoubleSide, roughness: 0.95 }),
       { ...look, shape: "card" },
     ),
     shadow: onRoad(new THREE.MeshDepthMaterial({ map, alphaTest: 0.42, side: THREE.DoubleSide }), { shape: "card" }),

@@ -1,7 +1,9 @@
 import * as THREE from "three";
-import { loadModel, loadTexture, type Model } from "./assets.ts";
+import { loadModel, loadPerson, loadTexture, type Model, type Person } from "./assets.ts";
 import { canvasTexture, clock, merge, onRoad, scatter, signTexture, type Look } from "./build.ts";
 import type { GameMap, MapId } from "./maps.ts";
+import { meet, stroll, type Who } from "./people.ts";
+import { dropScraps } from "./pieces.ts";
 import { SLOT_WIDTH, type Corner } from "./planner.ts";
 import { Batch, LOOP, cardSkin, land, lumps, pieces, skins, type Skin, type Spot } from "./scenery.ts";
 
@@ -49,21 +51,23 @@ const FRONTS: Record<string, number> = {
 
 interface Needs {
   models: string[];
+  people: Who[];
   plants: Plant[];
   ground: string[];
 }
 const CITY: Needs = {
-  models: ["b_flats", "b_old", "b_shop", "b_shutter", "b_asian", "b_shanty", "b_fronts", "pole", "cart", "vespa", "vespawhite", "p_kurta", "p_shirt", "p_vest", "p_woman"],
+  models: ["b_flats", "b_old", "b_shop", "b_shutter", "b_asian", "b_shanty", "b_fronts", "pole", "cart", "vespa", "vespawhite"],
+  people: ["kurta", "shirt", "tunic", "cardigan"],
   plants: ["neem", "banyan"],
   ground: ["concrete_pavers_03"],
 };
 const NEEDS: Record<MapId, Needs> = {
   sheher: CITY,
   raat: CITY,
-  pahadi: { models: ["cliff", "barrier", "boulder", "b_shanty", "p_kurta"], plants: ["fir0", "fir1", "fir2", "shrub0", "shrub2", "grass1"], ground: ["grass_path_2", "aerial_grass_rock"] },
-  barf: { models: ["b_cabin", "b_house", "boulder", "pole"], plants: ["fir0", "fir1", "fir2"], ground: ["snow_02"] },
-  registan: { models: ["b_desert", "b_desert2", "b_hut2", "b_fort", "crag", "boulder", "p_kurta", "pole"], plants: ["scrub0", "scrub1", "rooibos0", "shrub2"], ground: ["gravelly_sand", "aerial_sand"] },
-  samundar: { models: ["b_shanty", "b_hut", "b_hut2", "b_house", "b_old", "cart", "vespa", "p_shirt", "p_woman", "p_kurta"], plants: ["palm", "shrub2"], ground: ["coast_sand_01", "damp_beach_sand", "concrete_pavers_03"] },
+  pahadi: { models: ["cliff", "barrier", "boulder", "b_shanty"], people: ["kurta", "shirt"], plants: ["fir0", "fir1", "fir2", "shrub0", "shrub2", "grass1"], ground: ["grass_path_2", "aerial_grass_rock"] },
+  barf: { people: ["cardigan", "shirt"], models: ["b_cabin", "b_house", "boulder", "pole"], plants: ["fir0", "fir1", "fir2"], ground: ["snow_02"] },
+  registan: { models: ["b_desert", "b_desert2", "b_hut2", "b_fort", "crag", "boulder", "pole"], people: ["kurta", "tunic"], plants: ["scrub0", "scrub1", "rooibos0", "shrub2"], ground: ["gravelly_sand", "aerial_sand"] },
+  samundar: { models: ["b_shanty", "b_hut", "b_hut2", "b_house", "b_old", "cart", "vespa"], people: ["shirt", "tunic", "cardigan"], plants: ["palm", "shrub2"], ground: ["coast_sand_01", "damp_beach_sand", "concrete_pavers_03"] },
 };
 /** What the hazards on each road are made of. */
 const HAZARDS: Partial<Record<MapId, string>> = { pahadi: "log" };
@@ -72,11 +76,12 @@ const HAZARDS: Partial<Record<MapId, string>> = { pahadi: "log" };
 export interface Kit {
   model(name: string): Model;
   picture(path: string): THREE.Texture;
+  person(who: Who): Person;
 }
 
 /** Fetches everything a road needs. `progress` runs from 0 to 1. */
 export async function loadKit(map: GameMap, extra: string[], progress: (share: number) => void): Promise<Kit> {
-  const { models, plants, ground } = NEEDS[map.id];
+  const { models, people, plants, ground } = NEEDS[map.id];
   const names = [...new Set([...models, ...extra, "boulder", ...(HAZARDS[map.id] ? [HAZARDS[map.id] as string] : [])])];
   const pictures = [
     "tex/asphalt_04_diff", "tex/asphalt_02_diff", "tex/aerial_asphalt_01_diff", "tex/asphalt_04_nor", "tex/painted_plaster_wall_diff",
@@ -86,10 +91,11 @@ export async function loadKit(map: GameMap, extra: string[], progress: (share: n
   let done = 0;
   const count = <T>(loading: Promise<T>) =>
     loading.then((value) => {
-      progress(++done / (names.length + pictures.length));
+      progress(++done / (names.length + pictures.length + people.length));
       return value;
     });
-  const [loaded, seen] = await Promise.all([
+  const [met, loaded, seen] = await Promise.all([
+    Promise.all(people.map((who) => count(loadPerson(who)))),
     Promise.all(names.map((n) => count(loadModel(n)))),
     Promise.all(pictures.map((p) => count(loadTexture(p, p.endsWith("_nor"))))),
   ]);
@@ -102,6 +108,7 @@ export async function loadKit(map: GameMap, extra: string[], progress: (share: n
   return {
     model: (name) => need(byName.get(name), name),
     picture: (path) => need(byPath.get(path), path),
+    person: (who) => need(met[people.indexOf(who)], who),
   };
 }
 
@@ -121,7 +128,7 @@ export class Street {
     private readonly font: string,
     private readonly kit: Kit,
   ) {
-    this.lamps = map.night ? 0.2 : 0;
+    this.lamps = map.night ? 0.34 : 0;
     const build: Record<MapId, () => void> = {
       sheher: () => this.city(),
       raat: () => this.city(),
@@ -172,12 +179,29 @@ export class Street {
 
   /** Copies of a loaded model. */
   private stand(name: string, spots: Spot[], options: ConstructorParameters<typeof Batch>[2] = {}, look: Look = {}) {
-    this.add(skins(this.kit.model(name), { lamps: this.lamps, ...look }), spots, { shadow: true, ...options });
+    const night = this.map.night === true;
+    const panes: Look = name === "b_fronts" ? { panes: night ? "night" : "day" } : name === "b_flats" ? { panes: night ? "night" : "day", gloss: true } : night && name === "b_old" ? { panes: "night", dim: true } : {};
+    this.add(skins(this.kit.model(name), { lamps: this.lamps, ...panes, ...look }), spots, { shadow: true, ...options });
+  }
+
+  /** People by the road. `strolling` ones walk along it, `waiting` ones stand and look about. */
+  private crowd(who: Who, strolling: Spot[], waiting: Spot[], reach = 120) {
+    const { walking, standing, made } = meet(who, this.kit.person(who), this.lamps);
+    this.owned.push(...made);
+    if (strolling.length) this.add([walking], strolling, { shadow: true, reach });
+    if (waiting.length) this.add([standing], waiting, { shadow: true, reach });
+  }
+
+  /** Sand or snow sliding low across the road in the wind. */
+  private blowing(color: number, opacity: number) {
+    const material = this.own(onRoad(new THREE.MeshBasicMaterial({ color, transparent: true, opacity, depthWrite: false }), { shape: "ground", blows: true }));
+    const geometry = this.own(land([[-EDGE - 6, 0.34], [-EDGE, 0.07], [EDGE, 0.07], [EDGE + 6, 0.34]], 6, { columns: 4 }));
+    this.add([{ geometry, material }], pieces(), { reach: 130, receive: false });
   }
 
   private plant(name: Plant, spots: Spot[], look: Look = {}, shadow = true) {
     const [w, h] = PLANTS[name];
-    const skin = cardSkin(this.kit.picture(`trees/${name}`), { lamps: this.lamps * 0.35, ...look }, name.startsWith("scrub") || name === "rooibos0" ? 2.6 : 1.4);
+    const skin = cardSkin(this.kit.picture(`trees/${name}`), { lamps: this.lamps * 0.35, ...look }, name.startsWith("scrub") || name === "rooibos0" ? 1.9 : 1.15);
     this.own(skin.material);
     if (skin.shadow) this.own(skin.shadow);
     this.add([skin], spots.map((spot, i) => {
@@ -484,33 +508,56 @@ export class Street {
     });
   }
 
-  /** Lines of cloth flags across the road, sagging in the middle. */
+  /** Prayer flags on posts of their own. */
   private prayerFlags() {
-    const flags = 30;
     const span = EDGE + 4.2;
-    const map = this.own(canvasTexture(320, 64, (ctx) => {
-      PRAYER_FLAGS.forEach((c, i) => {
+    this.flags(6.4, span, 75, 4, PRAYER_FLAGS, 0.5, true);
+    const post = this.own(new THREE.CylinderGeometry(0.06, 0.08, 8.2, 8).translate(0, 4.1, 0));
+    this.add([{ geometry: post, material: this.steel(0x6d5a48) }], Array.from({ length: 8 }, (_, i) => ({ at: Math.floor(i / 2) * 75 + 48, x: (i % 2 ? 1 : -1) * span })), { shadow: true });
+  }
+
+  /** Lines of cloth across the road, sagging in the middle and flapping. No colours means little lamps instead. */
+  private flags(height: number, span: number, every: number, lines: number, colors: string[] | null, drop: number, square = false) {
+    const count = square ? 30 : 44;
+    const spots = Array.from({ length: lines }, (_, i) => ({ at: i * every + 48, x: 0 }));
+    const rise = (t: number) => height + t * t * 1.7;
+    const line = this.own(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(Array.from({ length: 13 }, (_, i) => {
+      const t = i / 6 - 1;
+      return new THREE.Vector3(t * span, rise(t) + 0.02, 0);
+    })), 24, 0.012, 4));
+    this.add([{ geometry: line, material: this.steel(0x2a2622) }], spots, { receive: false });
+    if (!colors) {
+      const bulb = this.own(merge(Array.from({ length: count }, (_, i) => {
+        const t = ((i + 0.5) / count) * 2 - 1;
+        return new THREE.IcosahedronGeometry(0.055, 0).translate(t * span, rise(t) - 0.06, 0);
+      })));
+      this.add([{ geometry: bulb, material: this.own(onRoad(new THREE.MeshBasicMaterial({ color: new THREE.Color(2.8, 1.6, 0.6) }))) }], spots, { receive: false });
+      return;
+    }
+    const map = this.own(canvasTexture(colors.length * 64, 64, (ctx) => {
+      colors.forEach((c, i) => {
         ctx.fillStyle = c;
         ctx.fillRect(i * 64, 0, 64, 64);
         ctx.fillStyle = "rgba(20,20,30,.35)";
-        for (let y = 12; y < 54; y += 6) ctx.fillRect(i * 64 + 10, y, 30 + scatter(i * 9 + y) * 14, 2);
+        if (square) for (let y = 12; y < 54; y += 6) ctx.fillRect(i * 64 + 10, y, 30 + scatter(i * 9 + y) * 14, 2);
       });
     }));
-    const cloth = merge(Array.from({ length: flags }, (_, i) => {
-      const t = ((i + 0.5) / flags) * 2 - 1;
-      const w = (span * 2) / flags;
-      const g = new THREE.PlaneGeometry(w * 0.9, 0.5, 2, 2);
+    const cloth = merge(Array.from({ length: count }, (_, i) => {
+      const t = ((i + 0.5) / count) * 2 - 1;
+      const w = (span * 2) / count;
+      const g = new THREE.PlaneGeometry(w * 0.9, drop, 2, 3);
       const p = g.getAttribute("position");
-      for (let v = 0; v < p.count; v++) p.setZ(v, Math.sin(v * 1.7 + i) * 0.07 * (0.25 - p.getY(v)) * 2);
       const uv = g.getAttribute("uv");
-      for (let v = 0; v < uv.count; v++) uv.setX(v, ((i % 5) + uv.getX(v)) / 5);
-      g.computeVertexNormals();
-      return g.rotateZ(t * 0.12).translate(t * span, 6.4 + t * t * 1.7 - 0.27, 0);
+      for (let v = 0; v < uv.count; v++) {
+        // Festival bunting comes to a point.
+        if (!square) p.setX(v, p.getX(v) * uv.getY(v));
+        uv.setX(v, ((i % colors.length) + 0.1 + uv.getX(v) * 0.8) / colors.length);
+      }
+      return g.rotateZ(t * 0.12).translate(t * span, rise(t) - drop / 2, 0);
     }));
-    const material = this.own(onRoad(new THREE.MeshStandardMaterial({ map, side: THREE.DoubleSide, roughness: 0.9 })));
-    this.add([{ geometry: this.own(cloth), material }], Array.from({ length: 4 }, (_, i) => ({ at: i * 75 + 48, x: 0 })), { shadow: true });
-    const post = this.own(new THREE.CylinderGeometry(0.06, 0.08, 8.2, 8).translate(0, 4.1, 0));
-    this.add([{ geometry: post, material: this.steel(0x6d5a48) }], Array.from({ length: 8 }, (_, i) => ({ at: Math.floor(i / 2) * 75 + 48, x: (i % 2 ? 1 : -1) * span })), { shadow: true });
+    cloth.computeVertexNormals();
+    const material = this.own(onRoad(new THREE.MeshStandardMaterial({ map, side: THREE.DoubleSide, roughness: 0.9 }), { flaps: true }));
+    this.add([{ geometry: this.own(cloth), material }], spots, { shadow: true });
   }
 
   /** Cables that sag from pole to pole, a pole every 30 metres. */
@@ -548,16 +595,22 @@ export class Street {
     else this.stand("pole", Array.from({ length: 10 }, (_, i) => ({ at: i * 30 + 14, x: EDGE + 0.95, y: 0.1, yaw: Math.PI / 2 })), { reach: 170 });
     this.cables(EDGE + 0.95, [[-0.5, 8.7], [0.05, 8.9], [0.55, 8.6], [0.1, 7.6]]);
 
-    const people = ["p_kurta", "p_shirt", "p_vest", "p_woman"];
-    people.forEach((name, n) => {
-      this.stand(name, Array.from({ length: 6 }, (_, i) => {
-        const side = (i + n) % 2 ? 1 : -1;
-        const walking = name === "p_shirt" || name === "p_woman";
-        // Walkers go along the pavement; the rest wait, watching the road.
-        const yaw = walking ? (i % 3 ? 0 : Math.PI) + (scatter(i + n * 9) - 0.5) * 0.3 : (-side * Math.PI) / 2 + (scatter(i + n * 5) - 0.5);
-        return { at: i * 50 + n * 12.5 + scatter(i * 3 + n) * 9, x: side * (EDGE + 1.7 + scatter(i + n * 17) * 2), y: 0.2, yaw, size: 0.94 + scatter(i + n) * 0.08 };
-      }), { reach: 130 });
+    NEEDS.sheher.people.forEach((who, n) => {
+      const spot = (i: number) => ({ at: i * 37.5 + n * 9.4 + scatter(i * 3 + n) * 8, side: (i + n) % 2 ? 1 : -1, out: EDGE + 1.6 + scatter(i + n * 17) * 2.3, size: 0.95 + scatter(i + n) * 0.09 });
+      this.crowd(
+        who,
+        Array.from({ length: 8 }, (_, i) => {
+          const { at, side, out, size } = spot(i);
+          return stroll(who, at, side * out, 0.2, scatter(i * 7 + n) < 0.5 ? 1 : -1, size);
+        }),
+        // Outside the shops, watching the road.
+        Array.from({ length: 4 }, (_, i) => {
+          const { side, out, size } = spot(i + 20);
+          return { at: i * 75 + n * 17 + 8, x: side * (out + 0.7), y: 0.2, yaw: (-side * Math.PI) / 2 + (scatter(i + n * 5) - 0.5) * 1.6, size };
+        }),
+      );
     });
+    this.flags(8.4, EDGE + 4.4, 58, 5, night ? null : ["#e08a1e", "#d9551e", "#efc02c", "#c22f4a", "#f3e7cf"], 0.42);
     this.stand("cart", Array.from({ length: 4 }, (_, i) => ({ at: i * 75 + 22, x: (i % 2 ? 1 : -1) * (EDGE + 2.6), y: 0.2, yaw: (i % 2 ? -1 : 1) * (Math.PI / 2) })), { reach: 150 });
     this.stand("vespa", Array.from({ length: 5 }, (_, i) => ({ at: i * 60 + 40, x: (i % 2 ? -1 : 1) * (EDGE + 1.2), y: 0.2, yaw: (i % 2 ? 1 : -1) * 0.9 })), { reach: 110 });
     this.stand("vespawhite", Array.from({ length: 5 }, (_, i) => ({ at: i * 60 + 42, x: (i % 2 ? -1 : 1) * (EDGE + 1.3), y: 0.2, yaw: (i % 2 ? 1 : -1) * 0.8 })), { reach: 110 });
@@ -593,7 +646,7 @@ export class Street {
     );
     const pool = this.own(new THREE.PlaneGeometry(1, 1, 4, 8).rotateX(-Math.PI / 2));
     this.add(
-      [{ geometry: pool, material: this.own(onRoad(new THREE.MeshBasicMaterial({ map: glow("rgba(255,200,140,.2)", 128), ...add }), { shape: "ground" })) }],
+      [{ geometry: pool, material: this.own(onRoad(new THREE.MeshBasicMaterial({ map: glow("rgba(255,190,120,.4)", 128), ...add }), { shape: "ground" })) }],
       spots.map(({ at, x }) => ({ at, x: x - Math.sign(x) * 2.6, y: 0.03, size: [9, 1, 17] as [number, number, number] })), { receive: false },
     );
   }
@@ -638,7 +691,8 @@ export class Street {
     this.plant("shrub0", Array.from({ length: 34 }, (_, i) => ({ at: i * 8.8, x: i % 2 ? -(EDGE + 2 + scatter(i) * 3) : EDGE + 1.9 + scatter(i) * 0.6, size: 0.6 + scatter(i + 2) * 0.6 })), {}, false);
     this.plant("grass1", Array.from({ length: 80 }, (_, i) => ({ at: i * 3.75, x: (i % 2 ? -1 : 1) * (EDGE + 0.4 + scatter(i) * 1.2), size: 0.6 + scatter(i + 2) * 0.7 })), {}, false);
     this.signs(Array.from({ length: 3 }, (_, i) => ({ at: i * 100 + 55, x: EDGE + 2, y: 2, yaw: -0.25 })), 3.4, 0.75, true);
-    this.stand("p_kurta", [{ at: 70, x: -(EDGE + 1.4), y: 0.05, yaw: 1.4 }, { at: 210, x: -(EDGE + 1.6), y: 0.05, yaw: 1.2 }], { reach: 120 });
+    this.crowd("kurta", [stroll("kurta", 120, -(EDGE + 1.5), 0.05, 1), stroll("kurta", 262, -(EDGE + 1.2), 0.05, -1)], [{ at: 70, x: -(EDGE + 1.4), y: 0.05, yaw: 1.4 }]);
+    this.crowd("shirt", [stroll("shirt", 30, -(EDGE + 1.3), 0.05, -1), stroll("shirt", 200, -(EDGE + 1.6), 0.05, 1)], [{ at: 212, x: -(EDGE + 1.5), y: 0.05, yaw: 1.2 }]);
     this.prayerFlags();
   }
 
@@ -702,6 +756,9 @@ export class Street {
     this.stand("boulder", Array.from({ length: 16 }, (_, i) => ({ at: i * 19, x: (i % 2 ? 1 : -1) * (EDGE + 2.4 + scatter(i) * 5), y: 0.1, yaw: i, size: 0.6 + scatter(i + 4) })), { reach: 170 }, { snow: 1 });
     this.stand("pole", Array.from({ length: 10 }, (_, i) => ({ at: i * 30 + 14, x: EDGE + 2.2, y: 0.1, yaw: Math.PI / 2 })), { reach: 170 }, { snow: 1 });
     this.cables(EDGE + 2.2, [[-0.5, 8.7], [0.05, 8.9], [0.55, 8.6]]);
+    this.crowd("cardigan", [0, 1, 2].map((i) => stroll("cardigan", i * 100 + 40, (i % 2 ? 1 : -1) * (EDGE + 1.9), 0.42, i % 2 ? 1 : -1)), [{ at: 24, x: -(EDGE + 3.4), y: 0.36, yaw: 1.4 }, { at: 174, x: EDGE + 3.4, y: 0.36, yaw: -1.4 }]);
+    this.crowd("shirt", [0, 1].map((i) => stroll("shirt", i * 150 + 95, (i % 2 ? -1 : 1) * (EDGE + 2), 0.42, i % 2 ? -1 : 1)), []);
+    this.blowing(0xf3f7ff, 0.6);
     this.prayerFlags();
   }
 
@@ -749,7 +806,9 @@ export class Street {
     this.plant("rooibos0", Array.from({ length: 44 }, (_, i) => ({ at: i * 6.8, x: (i % 2 ? -1 : 1) * (EDGE + 0.9 + scatter(i + 3) * 8), size: 0.6 + scatter(i + 5) * 0.8 })), {}, false);
     this.stand("boulder", Array.from({ length: 24 }, (_, i) => ({ at: i * 12.5 + 3, x: (i % 2 ? 1 : -1) * (EDGE + 1.6 + scatter(i + 4) * 9), yaw: i * 2, size: 0.3 + scatter(i + 8) * 1.1 })), { reach: 180 });
     this.stand("crag", [{ at: 105, x: -(EDGE + 20), y: -0.4, yaw: 1.4, size: 1.1 }, { at: 255, x: EDGE + 24, y: -0.4, yaw: -1.7, size: 1.3 }]);
-    this.stand("p_kurta", Array.from({ length: 5 }, (_, i) => ({ at: i * 60 + 34, x: (i % 2 ? 1 : -1) * (EDGE + 2.2), y: 0.06, yaw: (i % 2 ? -1 : 1) * 1.3 })), { reach: 130 });
+    this.crowd("kurta", [0, 1, 2].map((i) => stroll("kurta", i * 100 + 34, (i % 2 ? 1 : -1) * (EDGE + 1.9), 0.06, i % 2 ? 1 : -1)), [0, 1].map((i) => ({ at: i * 150 + 74, x: (i % 2 ? 1 : -1) * (EDGE + 2.4), y: 0.06, yaw: (i % 2 ? -1 : 1) * 1.3 })));
+    this.crowd("tunic", [0, 1, 2].map((i) => stroll("tunic", i * 100 + 80, (i % 2 ? -1 : 1) * (EDGE + 2.1), 0.06, i % 2 ? -1 : 1)), []);
+    this.blowing(0xe8bd84, 0.75);
     this.stand("pole", Array.from({ length: 10 }, (_, i) => ({ at: i * 30 + 14, x: EDGE + 2.6, yaw: Math.PI / 2 })), { reach: 170 });
     this.cables(EDGE + 2.6, [[-0.5, 8.7], [0.05, 8.9], [0.55, 8.6]]);
   }
@@ -761,6 +820,8 @@ export class Street {
     this.stand("b_desert", [near(20, 6.5), near(170, 7.5)]);
     this.stand("b_desert2", [near(62, 6), near(228, 6.5)], {}, { tint: [1.5, 1.08, 1.25] });
     this.stand("b_hut2", [near(98, 5), near(112, 8), near(262, 5.5)]);
+    // Bits of the scan that were left hanging in the air.
+    for (const { geometry } of this.kit.model("b_fort").parts) dropScraps(geometry, 6, 6);
     if (side < 0) this.stand("b_fort", [{ at: 140, x: -(EDGE + 62), y: 1.5, yaw: Math.PI / 2 }], { shadow: false });
     this.signs([near(62, 5.7), near(228, 6.2)].map((s) => ({ ...s, y: 3.1 })), 3.6, 0.7);
   }
@@ -786,10 +847,13 @@ export class Street {
     this.plant("shrub2", Array.from({ length: 24 }, (_, i) => ({ at: i * 12.5, x: i % 2 ? EDGE + 0.9 + scatter(i) * 2 : -(EDGE + 3.6 + scatter(i)), y: 0.15, size: 0.6 + scatter(i + 2) * 0.6 })), {}, false);
     this.stand("cart", Array.from({ length: 4 }, (_, i) => ({ at: i * 75 + 40, x: EDGE + 2.4, y: 0.15, yaw: -Math.PI / 2 })), { reach: 150 });
     this.stand("vespa", Array.from({ length: 5 }, (_, i) => ({ at: i * 60 + 15, x: -(EDGE + 1.3), y: 0.2, yaw: 0.9 })), { reach: 110 });
-    ["p_shirt", "p_woman", "p_kurta"].forEach((name, n) => {
-      this.stand(name, Array.from({ length: 5 }, (_, i) => ({
-        at: i * 60 + n * 19, x: i % 2 ? EDGE + 2 + scatter(i + n) * 10 : -(EDGE + 1.4 + scatter(i + n) * 1.2), y: i % 2 ? 0 : 0.2, yaw: name === "p_kurta" ? 1.5 : i % 3 ? 0.2 : 3.3,
-      })), { reach: 130 });
+    NEEDS.samundar.people.forEach((who, n) => {
+      this.crowd(
+        who,
+        Array.from({ length: 6 }, (_, i) => stroll(who, i * 50 + n * 17, i % 2 ? EDGE + 3 + scatter(i + n) * 9 : -(EDGE + 1.4 + scatter(i + n) * 1.2), i % 2 ? 0.02 : 0.2, scatter(i * 5 + n) < 0.5 ? 1 : -1)),
+        // Down by the water, looking out to sea.
+        Array.from({ length: 4 }, (_, i) => ({ at: i * 75 + n * 26, x: EDGE + 9 + scatter(i * 3 + n) * 5, y: -0.25, yaw: Math.PI / 2 + (scatter(i + n * 4) - 0.5) })),
+      );
     });
   }
 
@@ -821,9 +885,9 @@ export class Street {
     relief.colorSpace = THREE.NoColorSpace;
     relief.wrapS = relief.wrapT = THREE.RepeatWrapping;
     const water = this.own(onRoad(new THREE.MeshStandardMaterial({
-      color: 0x1c5f6e, roughness: 0.12, metalness: 0.05, normalMap: this.own(relief), normalScale: new THREE.Vector2(0.5, 0.5), transparent: true, opacity: 0.93,
-    }), { shape: "ground", patchy: 0.35 }));
-    const surface = this.own(land([[EDGE + 17, 0], [EDGE + 40, 0], [EDGE + 280, 0]], 6, { columns: 2 }));
+      color: 0x0c3d4c, roughness: 0.16, metalness: 0.05, normalMap: this.own(relief), normalScale: new THREE.Vector2(0.5, 0.5), transparent: true, opacity: 0.93,
+    }), { shape: "ground", shore: EDGE + 17 }));
+    const surface = this.own(land([[EDGE + 17, 0], [EDGE + 40, 0], [EDGE + 90, 0], [EDGE + 280, 0]], 6, { columns: 12, rows: 24 }));
     const sea = this.add([{ geometry: surface, material: water }], pieces(), { reach: 320 });
 
     const foam = this.own(canvasTexture(256, 1024, (ctx) => {

@@ -221,7 +221,7 @@ export function buildHazards(map: GameMap, kit: Kit): Record<"pothole" | "breake
 }
 
 export function buildPickups(): Record<Exclude<PropKind, "pothole" | "breaker">, Part[]> {
-  const gold = solid({ color: 0xffb52e, metalness: 1, roughness: 0.24, emissive: 0x8a4a00, emissiveIntensity: 0.35 });
+  const gold = solid({ color: 0xffb52e, metalness: 1, roughness: 0.2, emissive: 0x8a4a00, emissiveIntensity: 0.18 });
   const coin = merge([
     new THREE.CylinderGeometry(0.3, 0.3, 0.05, 28).rotateX(Math.PI / 2),
     new THREE.TorusGeometry(0.3, 0.035, 6, 28),
@@ -232,7 +232,7 @@ export function buildPickups(): Record<Exclude<PropKind, "pothole" | "breaker">,
       new THREE.BoxGeometry(0.03, 0.2, 0.02).rotateZ(0.7).translate(-0.01, -0.09, side * 0.03),
       new THREE.TorusGeometry(0.062, 0.014, 4, 8, Math.PI).rotateZ(-Math.PI / 2).translate(0.01, 0.07, side * 0.03),
     ]),
-  ]);
+  ]).scale(0.84, 0.84, 0.84);
 
   const shell = new THREE.SphereGeometry(0.42, 32, 18, 0, Math.PI * 2, 0, Math.PI * 0.56).scale(0.92, 1, 1.12);
   const vents = merge([-0.16, 0, 0.16].map((x) => new THREE.CapsuleGeometry(0.03, 0.3, 4, 8).rotateX(Math.PI / 2).translate(x, 0.41 - Math.abs(x) * 0.25, 0)));

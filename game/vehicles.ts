@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { loadModel, type Model, type Part } from "./assets.ts";
 import { canvasTexture, merge, onRoad, pivotAt } from "./build.ts";
+import { findWheels } from "./pieces.ts";
 import type { GameMap } from "./maps.ts";
 import { SIZE, type VehicleKind } from "./planner.ts";
 
@@ -104,11 +105,13 @@ export class Garage {
     for (const kind of kinds) {
       this.shapes.set(kind, MODELS[kind].map((names) => {
         const parts = fit(names.map((n) => models.get(n)).filter((m) => m !== undefined), kind);
+        // A scooter's rider comes second, and has no wheels.
+        if (kind !== "camel") findWheels(parts.slice(0, models.get(names[0])?.parts.length).map(({ geometry }) => geometry));
         return {
           kind,
           parts: parts.map(({ geometry, material }) => {
             const paint = dressed.get(material) ??
-              onRoad(material.clone(), { fades: true, lamps: map.night ? 0.3 : 0, walks: kind === "camel" });
+              onRoad(material.clone(), { fades: true, lamps: map.night ? 0.3 : 0, walks: kind === "camel", rolls: kind !== "camel" });
             dressed.set(material, paint);
             this.made.push(geometry);
             return { geometry, material: paint };

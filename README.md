@@ -50,6 +50,11 @@ that serves it from the top of a domain, such as Vercel, no settings are needed.
 - After a crash, jump or tap to skip straight to the score.
 - There are 22 goals, done one at a time.
 - A helmet saves you from one crash. A magnet pulls in coins.
+- Rename any of the four skaters on the start screen. The name shows in races and on the leaderboard.
+- The skater makes funny remarks in Hindi when they crash, go flat out, hit a ramp or find a helmet, and a violin weeps for
+  them. Pause the game to switch meme sounds off.
+- **Coin leaderboard** ranks the most coins in one run, on any road. It is kept on each device, with a place for each skater.
+  Friends' records are added when you meet in a room, because there is no server to keep one list for the whole world.
 
 ## Play with friends
 
@@ -96,18 +101,25 @@ To add one, describe it in `game/maps.ts`, build its scenery in `game/street.ts`
 - `game/assets.ts`: loads the models and photographs in `public/`, and frees them when you change road.
 - `game/human.ts`: skin, hair, cloth and faces: the shading that makes the skaters look real, and their blinks and glances.
 - `game/tricks.ts`: every trick, as turns, seconds and points. Add a line to add a trick.
-- `game/film.ts`: the film look: motion blur, glow, contact shadows and wet reflections. It turns itself down on slow devices.
-- `game/life.ts`: birds, lightning, rain splashes and flashing headlights.
+- `game/film.ts`: the film look: motion blur, glow, shafts of sunlight, contact shadows and wet reflections. It turns itself
+  down on slow devices.
+- `game/people.ts`: the people on the pavement, with recorded walks. `game/pieces.ts` finds the wheels of a vehicle, so they turn.
+- `game/life.ts`: birds, kites, drifting leaves and frost, lightning, rain splashes and flashing headlights.
 - `game/goals.ts`: the goals.
 - `game/engine.ts`: the game loop, collisions, scoring and camera.
 - `game/vehicles.ts`, `street.ts`, `props.ts`: vehicles, scenery and things on the road. `game/scenery.ts` repeats scenery
   along the road, and `game/sky.ts` hangs the photographed skies.
 - `game/audio.ts`: synthesised sounds.
+- `game/memes.ts`: what the skater says, and when. The device's own Hindi voice says it, so there are no recordings. Add only
+  lines you wrote yourself.
 - `components/SkateGame.tsx`: menus, score display and controls.
 - `game/race.ts`: the rules of a race, and the checks on everything other players send. `game/room.ts` connects the
   players, and `game/rival.ts` draws them.
 - `components/useRaceRoom.ts`: ties a room to the game. `components/RoomPanel.tsx` is the room's screen.
+- `game/coins.ts`: the coin leaderboard. `components/usePlayer.ts` stores it with the skaters' names, and
+  `components/CoinBoard.tsx` shows it.
 - `game/base.ts`: the folder the site is served from.
+- `components/Coffee.tsx`: the **Buy me a coffee** button on the start and crash screens. Change its link there.
 
 ## Credits
 
@@ -115,5 +127,5 @@ The vehicles, buildings and some props are Creative Commons Attribution models, 
 game**. It names every author, and the start screen links to it. Skies, ground textures and plants are public domain, from
 [Poly Haven](https://polyhaven.com).
 
-The skaters are from the [Microsoft Rocketbox Avatar Library](https://github.com/microsoft/Microsoft-Rocketbox), used
+The skaters and the people on the pavement are from the [Microsoft Rocketbox Avatar Library](https://github.com/microsoft/Microsoft-Rocketbox), used
 under the MIT licence. Keep `public/skaters/LICENSE.txt` with them.

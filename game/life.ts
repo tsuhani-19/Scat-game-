@@ -331,3 +331,141 @@ export class Flashes {
     (material as THREE.Material).dispose();
   }
 }
+
+/** Bright paper kites, high over the rooftops, tugging at their strings. */
+const KITES: Partial<Record<MapId, number>> = { sheher: 9, samundar: 7, registan: 4 };
+const KITE_COLORS = [0xe23b3b, 0xf0b21c, 0x2f8f4e, 0x2f5fc4, 0xd9449a, 0xf2ede0, 0xf07a1c];
+
+export class Kites {
+  readonly object = new THREE.Group();
+  private readonly kites: THREE.Group[] = [];
+  private readonly made: { dispose(): void }[] = [];
+
+  static fly(map: MapId) {
+    return KITES[map] !== undefined;
+  }
+
+  constructor(map: MapId) {
+    const paper = new THREE.BufferGeometry();
+    // A diamond with a small tail fin, bowed back a little by the wind.
+    paper.setAttribute("position", new THREE.Float32BufferAttribute([0, 0.62, 0, 0.55, 0.05, -0.12, 0, -0.55, 0, 0, 0.62, 0, 0, -0.55, 0, -0.55, 0.05, -0.12, 0, -0.45, 0, 0.16, -0.78, 0, -0.16, -0.78, 0], 3));
+    paper.computeVertexNormals();
+    const tail = new THREE.PlaneGeometry(0.07, 2.6, 1, 14).translate(0, -1.95, 0);
+    const wave = { value: 0 };
+    this.made.push(paper, tail);
+    for (let i = 0; i < (KITES[map] ?? 0); i++) {
+      const material = new THREE.MeshStandardMaterial({ color: KITE_COLORS[i % KITE_COLORS.length], side: THREE.DoubleSide, roughness: 0.7, emissive: KITE_COLORS[i % KITE_COLORS.length], emissiveIntensity: 0.35, fog: false });
+      const ribbon = material.clone();
+      ribbon.onBeforeCompile = (shader) => {
+        shader.uniforms.uWave = wave;
+        shader.vertexShader = shader.vertexShader.replace("#include <common>", "#include <common>\nuniform float uWave;")
+          .replace("#include <begin_vertex>", "#include <begin_vertex>\ntransformed.x += sin(uWave * 5.0 + position.y * 2.6 + modelMatrix[3].x) * 0.16 * (-position.y - 0.6);");
+      };
+      ribbon.customProgramCacheKey = () => "ribbon";
+      const kite = new THREE.Group();
+      kite.add(new THREE.Mesh(paper, material), new THREE.Mesh(tail, ribbon));
+      kite.scale.setScalar(1.5);
+      this.made.push(material, ribbon);
+      this.kites.push(kite);
+      this.object.add(kite);
+    }
+    this.tick = (time) => {
+      wave.value = time;
+    };
+  }
+
+  private readonly tick: (time: number) => void;
+
+  update(s: number, time: number) {
+    this.tick(time);
+    this.kites.forEach((kite, i) => {
+      // Each stays over its own rooftop and comes round again further on.
+      const every = 340;
+      const d = ((((i * every) / this.kites.length + 30 - s) % every) + every) % every - 20;
+      const side = i % 2 ? 1 : -1;
+      const t = time * 0.55 + i * 2.4;
+      place(kite.position, side * (13 + (i % 4) * 5) + Math.sin(t) * 3.4 + Math.sin(t * 2.7) * 0.8, 19 + (i % 3) * 5 + Math.sin(t * 1.4) * 2, d);
+      kite.rotation.set(0.35 + Math.sin(t * 2.1) * 0.15, Math.sin(t * 0.8) * 0.4, Math.cos(t) * 0.5 + Math.sin(t * 4.3) * 0.12);
+      kite.visible = d < 230;
+    });
+  }
+
+  dispose() {
+    this.object.removeFromParent();
+    for (const thing of this.made) thing.dispose();
+  }
+}
+
+/** Leaves, petals or sparkling frost carried on the wind close to the camera. Moved by the graphics card alone. */
+const ADRIFT: Partial<Record<MapId, { colors: number[]; size: number; count: number; glint?: boolean }>> = {
+  sheher: { colors: [0xb8862f, 0x8a6a24, 0xc9a23c, 0x6f7a2c], size: 0.075, count: 70 },
+  pahadi: { colors: [0x9a7a2a, 0xb56a22, 0x7d7a30, 0xc7922c], size: 0.07, count: 90 },
+  samundar: { colors: [0xf3e2c4, 0xd9c49a], size: 0.03, count: 50 },
+  barf: { colors: [0xffffff, 0xfff0d8], size: 0.022, count: 160, glint: true },
+  registan: { colors: [0xc49a5c, 0x9c7a44], size: 0.05, count: 90 },
+};
+
+export class Drift {
+  readonly object: THREE.InstancedMesh;
+  private readonly time = { value: 0 };
+  private readonly gone = { value: 0 };
+
+  static blows(map: MapId) {
+    return ADRIFT[map] !== undefined;
+  }
+
+  constructor(map: MapId) {
+    const { colors, size, count, glint } = ADRIFT[map] ?? { colors: [0], size: 0, count: 0 };
+    const leaf = new THREE.BufferGeometry();
+    // Pointed at both ends and folded along the middle.
+    leaf.setAttribute("position", new THREE.Float32BufferAttribute([0, 1, 0, -0.42, 0, 0.16, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0.42, 0, 0.16, -0.42, 0, 0.16, 0, -1, 0, 0, 0, 0, 0, 0, 0, 0, -1, 0, 0.42, 0, 0.16], 3));
+    leaf.scale(size, size, size);
+    leaf.computeVertexNormals();
+    leaf.setAttribute("seed", new THREE.InstancedBufferAttribute(Float32Array.from({ length: count * 4 }, () => Math.random()), 4));
+    const material = new THREE.MeshStandardMaterial({ side: THREE.DoubleSide, roughness: glint ? 0.15 : 0.8, ...(glint ? { emissive: 0xffffff, emissiveIntensity: 0.6 } : {}) });
+    material.onBeforeCompile = (shader) => {
+      Object.assign(shader.uniforms, { uTime: this.time, uGone: this.gone });
+      shader.vertexShader = shader.vertexShader
+        .replace("#include <common>", `#include <common>
+          attribute vec4 seed;
+          uniform float uTime;
+          uniform float uGone;
+          vec3 spun(vec3 p) {
+            float a = uTime * (2.0 + seed.w * 5.0) + seed.x * 40.0;
+            float b = uTime * (1.3 + seed.x * 3.0) + seed.y * 40.0;
+            p.yz = vec2(p.y * cos(a) - p.z * sin(a), p.y * sin(a) + p.z * cos(a));
+            p.xy = vec2(p.x * cos(b) - p.y * sin(b), p.x * sin(b) + p.y * cos(b));
+            return p;
+          }`)
+        .replace("#include <beginnormal_vertex>", "#include <beginnormal_vertex>\nobjectNormal = spun(objectNormal);")
+        .replace("#include <begin_vertex>", `#include <begin_vertex>
+          transformed = spun(transformed);
+          // A box of air round the camera. What leaves one side comes in at the other.
+          transformed += vec3(
+            mod(seed.x * 26.0 - uTime * (0.9 + seed.w), 26.0) - 13.0 + sin(uTime * 1.7 + seed.y * 30.0) * 0.5,
+            mod(seed.y * 7.0 - uTime * (0.45 + seed.z * 0.5), 7.0) + 0.05 + sin(uTime * 2.3 + seed.w * 30.0) * 0.15,
+            mod(seed.z * 34.0 + uGone, 34.0) - 32.0);`);
+    };
+    material.customProgramCacheKey = () => "drift";
+    this.object = new THREE.InstancedMesh(leaf, material, count);
+    const color = new THREE.Color();
+    const still = new THREE.Matrix4();
+    for (let i = 0; i < count; i++) {
+      this.object.setMatrixAt(i, still);
+      this.object.setColorAt(i, color.set(colors[i % colors.length]));
+    }
+    this.object.frustumCulled = false;
+  }
+
+  update(s: number, time: number) {
+    this.time.value = time % 3600;
+    this.gone.value = s % 34;
+  }
+
+  dispose() {
+    this.object.removeFromParent();
+    this.object.geometry.dispose();
+    (this.object.material as THREE.Material).dispose();
+    this.object.dispose();
+  }
+}

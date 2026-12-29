@@ -87,6 +87,7 @@ export function letGo(pictures: Set<THREE.Texture>, shapes: Set<THREE.BufferGeom
     }
     return true;
   });
+  people.sweep(({ picture }) => !pictures.has(picture));
   textures.sweep(drop);
   lights.sweep(drop);
 }
@@ -152,6 +153,47 @@ export function loadTexture(path: string, data = false) {
     texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
     texture.anisotropy = 8;
     return texture;
+  });
+}
+
+/** A person as packed by the makers: a body, and where its bones are at each moment of a walk and of standing about. */
+export interface Person {
+  head: { verts: number; tris: number; bones: number; walk: number; idle: number; scale: number; lift: number };
+  /** For every moment and bone, how it turns (9 numbers) and moves (3). */
+  bones: Float32Array;
+  at: Int16Array;
+  uv: Uint16Array<ArrayBuffer>;
+  facing: Int8Array;
+  bone: Uint8Array;
+  weight: Uint8Array;
+  index: Uint16Array<ArrayBuffer>;
+  picture: THREE.Texture;
+}
+const people = new Shelf<Person>();
+
+export function loadPerson(name: string) {
+  return people.get(name, async () => {
+    const [reply, picture] = await Promise.all([fetch(`${BASE}/people/${name}.bin`), loadTexture(`people/${name}`)]);
+    if (!reply.ok) throw new Error(`${name} did not download`);
+    // These were packed the way models are: the first row is the top.
+    picture.flipY = false;
+    const file = await reply.arrayBuffer();
+    const size = new Uint32Array(file, 0, 1)[0];
+    const head = JSON.parse(new TextDecoder().decode(new Uint8Array(file, 4, size))) as Person["head"];
+    let from = 4 + size;
+    const take = (bytes: number) => (from += bytes) - bytes;
+    const frames = (head.walk + head.idle) * head.bones * 12;
+    return {
+      head,
+      bones: new Float32Array(file, take(frames * 4), frames),
+      at: new Int16Array(file, take(head.verts * 6), head.verts * 3),
+      uv: new Uint16Array(file, take(head.verts * 4), head.verts * 2),
+      facing: new Int8Array(file, take(head.verts * 4), head.verts * 4),
+      bone: new Uint8Array(file, take(head.verts * 4), head.verts * 4),
+      weight: new Uint8Array(file, take(head.verts * 4), head.verts * 4),
+      index: new Uint16Array(file, take(head.tris * 6), head.tris * 3),
+      picture,
+    };
   });
 }
 

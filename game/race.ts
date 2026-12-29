@@ -48,6 +48,10 @@ export interface Rider {
   /** Milliseconds they took, or 0 if they have not finished it. */
   time: number;
   metres: number;
+  /** Their row on the coin leaderboard, or "" if they did not say. */
+  player: string;
+  /** Their most coins in one run. */
+  coins: number;
 }
 
 export interface Start {
@@ -64,6 +68,14 @@ export const cleanName = (name: string) => name.replace(/[\p{C}\s]+/gu, " ").tri
 const number = (v: unknown, low: number, high: number) => (typeof v === "number" && Number.isFinite(v) ? Math.min(high, Math.max(low, v)) : null);
 const one = <T extends string>(v: unknown, of: readonly T[]) => of.find((x) => x === v) ?? null;
 
+/** Reads a leaderboard row's owner and coins. Without a proper owner there is no row. */
+export function readPlayer(player: unknown, coins: unknown) {
+  const [device, skater, ...rest] = typeof player === "string" ? player.split("-") : [];
+  const most = number(coins, 0, 99_999);
+  const ok = device && /^[a-z0-9]{8}$/.test(device) && one(skater, SKATERS) && !rest.length && most !== null;
+  return ok ? { player: `${device}-${skater}`, coins: Math.floor(most) } : { player: "", coins: 0 };
+}
+
 /** Reads a rider another browser sent, or null if it makes no sense. */
 export function readRider(value: unknown): Rider | null {
   if (typeof value !== "object" || value === null) return null;
@@ -76,7 +88,7 @@ export function readRider(value: unknown): Rider | null {
   const metres = number(v.metres, 0, 1e6);
   if (!skater || !road || !phase || since === null || time === null || metres === null) return null;
   if (typeof v.name !== "string" || typeof v.race !== "string") return null;
-  return { name: cleanName(v.name) || "Skater", skater, host: v.host === true, since, road, phase, race: v.race.slice(0, 40), time, metres };
+  return { name: cleanName(v.name) || "Skater", skater, host: v.host === true, since, road, phase, race: v.race.slice(0, 40), time, metres, ...readPlayer(v.player, v.coins) };
 }
 
 export function readStart(value: unknown): Start | null {
