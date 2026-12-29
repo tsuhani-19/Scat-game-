@@ -3,12 +3,14 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { CoinBoard } from "@/components/CoinBoard";
 import { Coffee } from "@/components/Coffee";
+import { FlightSongPanel } from "@/components/FlightSongPanel";
 import { GoButton } from "@/components/GoButton";
 import { RoadPicker } from "@/components/RoadPicker";
 import { RoomAct, RoomLead } from "@/components/RoomPanel";
 import { SkaterPicker } from "@/components/SkaterPicker";
 import { load, save } from "@/components/storage";
 import { usePlayer } from "@/components/usePlayer";
+import { useFlightSong } from "@/components/useFlightSong";
 import { useRaceRoom } from "@/components/useRaceRoom";
 import { BASE } from "@/game/base";
 import type { CrashCause, Game, Hud, RaceHud, Result } from "@/game/engine";
@@ -20,7 +22,7 @@ import { RaceRoom } from "@/game/room";
 import { SKATERS, skaterById, type Person } from "@/game/skaters";
 
 /** `aside` is the menu during a race, which carries on behind it. */
-type Screen = "loading" | "start" | "playing" | "paused" | "over" | "room" | "aside" | "board" | "unsupported" | "offline";
+type Screen = "loading" | "start" | "playing" | "paused" | "over" | "room" | "aside" | "board" | "song" | "unsupported" | "offline";
 
 const BEST_KEY = "horn-ok-skate:best";
 const MAP_KEY = "horn-ok-skate:road";
@@ -97,9 +99,10 @@ export function SkateGame() {
   const [loading, setLoading] = useState<number | null>(0);
   const [trouble, setTrouble] = useState(false);
   const { device, typed, names, rename, board, record, meet } = usePlayer();
-  /** Where the leaderboard was opened from. */
-  const [boardFrom, setBoardFrom] = useState<"start" | "over">("start");
+  /** Where the leaderboard or the song screen was opened from. */
+  const [from, setFrom] = useState<"start" | "paused" | "over">("start");
   const [awake, setAwake] = useState(false);
+  const flight = useFlightSong(gameRef, awake);
   const raceEnd = useRef<(time: number, metres: number) => void>(() => {});
   const bank = useRef<(coins: number) => void>(() => {});
 
@@ -284,7 +287,7 @@ export function SkateGame() {
       if ((e.code === "KeyP" || e.code === "Escape") && !e.repeat) {
         if (screen === "playing" && racing) stepAside();
         else if (screen === "aside") stepBack();
-        else if (screen === "board") setScreen(boardFrom);
+        else if (screen === "board" || screen === "song") setScreen(from);
         else if (screen === "playing") pause();
         else if (screen === "paused") resume();
         return;
@@ -347,7 +350,7 @@ export function SkateGame() {
       window.removeEventListener("blur", pause);
       document.removeEventListener("visibilitychange", onHide);
     };
-  }, [screen, map, pick, pause, resume, toggleMute, racing, stepAside, stepBack, boardFrom]);
+  }, [screen, map, pick, pause, resume, toggleMute, racing, stepAside, stepBack, from]);
 
   const turbo = () => gameRef.current?.turbo();
 
@@ -397,9 +400,9 @@ export function SkateGame() {
     <p className="goal">All {GOALS.length} goals done.</p>
   );
   const picker = <SkaterPicker person={person} onPick={pickSkater} names={typed} onRename={rename} />;
-  const openBoard = (from: "start" | "over") => {
-    setBoardFrom(from);
-    setScreen("board");
+  const visit = (next: "board" | "song", back: typeof from) => {
+    setFrom(back);
+    setScreen(next);
   };
   const playing = screen === "playing";
   return (
@@ -456,8 +459,11 @@ export function SkateGame() {
                   Play with friends
                 </button>
               )}
-              <button type="button" className="plain" onClick={() => openBoard("start")}>
+              <button type="button" className="plain" onClick={() => visit("board", "start")}>
                 Coin leaderboard
+              </button>
+              <button type="button" className="plain" onClick={() => visit("song", "start")}>
+                Flying music
               </button>
               <Coffee />
             </div>
@@ -501,7 +507,13 @@ export function SkateGame() {
 
       {screen === "board" && (
         <Tailgate key="board" best={best} onTop={setMenuTop}>
-          <CoinBoard board={board} player={player} onBack={() => setScreen(boardFrom)} />
+          <CoinBoard board={board} player={player} onBack={() => setScreen(from)} />
+        </Tailgate>
+      )}
+
+      {screen === "song" && (
+        <Tailgate key="song" best={best} onTop={setMenuTop}>
+          <FlightSongPanel flight={flight} muted={muted} onBack={() => setScreen(from)} />
         </Tailgate>
       )}
 
@@ -523,6 +535,9 @@ export function SkateGame() {
               </button>
               <button type="button" className="plain" onClick={toggleMemes}>
                 Meme sounds: {memes ? "on" : "off"}
+              </button>
+              <button type="button" className="plain" onClick={() => visit("song", "paused")}>
+                Flying music
               </button>
             </div>
           </div>
@@ -571,8 +586,11 @@ export function SkateGame() {
               <button type="button" className="plain" onClick={chooseRoad}>
                 Change road
               </button>
-              <button type="button" className="plain" onClick={() => openBoard("over")}>
+              <button type="button" className="plain" onClick={() => visit("board", "over")}>
                 Coin leaderboard
+              </button>
+              <button type="button" className="plain" onClick={() => visit("song", "over")}>
+                Flying music
               </button>
               <Coffee />
             </div>

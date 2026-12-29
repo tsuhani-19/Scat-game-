@@ -53,6 +53,8 @@ that serves it from the top of a domain, such as Vercel, no settings are needed.
 - Rename any of the four skaters on the start screen. The name shows in races and on the leaderboard.
 - The skater makes funny remarks in Hindi when they crash, go flat out, hit a ramp or find a helmet, and a violin weeps for
   them. Pause the game to switch meme sounds off.
+- **Flying music** plays a song of your own whenever you fly off a ramp. Choose a file and the moment it starts from. It is
+  kept on your device and never uploaded, and the game itself ships with no songs.
 - **Coin leaderboard** ranks the most coins in one run, on any road. It is kept on each device, with a place for each skater.
   Friends' records are added when you meet in a room, because there is no server to keep one list for the whole world.
 
@@ -116,6 +118,8 @@ To add one, describe it in `game/maps.ts`, build its scenery in `game/street.ts`
 - `game/race.ts`: the rules of a race, and the checks on everything other players send. `game/room.ts` connects the
   players, and `game/rival.ts` draws them.
 - `components/useRaceRoom.ts`: ties a room to the game. `components/RoomPanel.tsx` is the room's screen.
+- `game/flight.ts`: cuts the part of a song that plays while flying. `components/songStore.ts` keeps it on the device, and
+  `components/FlightSongPanel.tsx` is where it is chosen.
 - `game/coins.ts`: the coin leaderboard. `components/usePlayer.ts` stores it with the skaters' names, and
   `components/CoinBoard.tsx` shows it.
 - `game/base.ts`: the folder the site is served from.

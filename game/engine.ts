@@ -31,6 +31,7 @@ import type { Move } from "./race.ts";
 import { ALL_TRICKS, Rival, finishLine } from "./rival.ts";
 import { Skater } from "./skater.ts";
 import { Film, untone } from "./film.ts";
+import type { Clip } from "./flight.ts";
 import { Drift, Kites, Flashes, Flock, Splashes, Storm } from "./life.ts";
 import { GROUND_TRICKS, RAMP_TRICKS, type Trick } from "./tricks.ts";
 import { Particles } from "./particles.ts";
@@ -845,6 +846,8 @@ export class Game {
     if (this.mode === "paused") {
       this.sound.unlock();
       this.mode = "playing";
+      // Paused in the middle of a flight.
+      if (this.soaring()) this.sound.fly();
     }
   }
 
@@ -852,6 +855,22 @@ export class Game {
     this.muted = muted;
     this.sound.setMuted(muted);
     if (muted) this.voice.hush();
+  }
+
+  /** The player's own song for flying off ramps. */
+  setSong(clip: Clip | null) {
+    this.sound.setSong(clip);
+  }
+
+  /** Lets the player hear, from the menu, what a flight will sound like. `play` can wait for a song that is still being read. */
+  tryFlight(play = true) {
+    this.sound.unlock();
+    this.sound.endSong();
+    if (play && this.sound.fly()) this.sound.fadeSong();
+  }
+
+  stopFlight() {
+    this.sound.endSong();
   }
 
   /** Turns the funny sounds and lines on or off. */
@@ -1223,6 +1242,7 @@ export class Game {
     this.airTime = -1;
     this.airFrom = 0;
     this.trickTime = -1;
+    if (high) this.sound.fadeSong();
     if (this.mode === "playing") this.sound.land();
     const done = this.tricksInAir;
     if (done.length && this.mode === "playing") {
@@ -1460,13 +1480,17 @@ export class Game {
       // Swing out over the middle of the road, where there is most room.
       this.orbitSide = Math.abs(this.x) > 0.3 ? (this.x > 0 ? -1 : 1) : Math.random() < 0.5 ? -1 : 1;
       if (this.mode !== "playing") return;
-      if (!this.calm && !this.race) this.sound.slow();
+      const singing = this.sound.fly();
+      if (!this.calm && !this.race && !singing) this.sound.slow();
       this.burst(new THREE.Vector3(this.x, RAMP_RISE, 0.3), 14, DUST.spark);
       this.stats.ramps++;
       this.fuel = Math.min(1, this.fuel + 0.15);
-      this.sound.launch();
       this.events.onPop("Big air", 0);
-      this.react("ramp");
+      // Nothing else plays over the song.
+      if (!singing) {
+        this.sound.launch();
+        this.react("ramp");
+      }
     }
   }
 
@@ -1564,6 +1588,7 @@ export class Game {
     // They will be up again in a moment, so the camera stays behind them.
     if (this.race) this.orbitRoom = 0;
     this.sound.rolling(0, 0);
+    this.sound.endSong();
     this.sound.crash();
     this.sound.mourn();
     this.react("crash", cause);

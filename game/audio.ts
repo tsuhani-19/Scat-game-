@@ -1,3 +1,4 @@
+import { HEARD, type Clip } from "./flight.ts";
 import type { VehicleKind } from "./planner.ts";
 
 /** Two notes per horn, plus how long it sounds. Bigger vehicles are lower. */
@@ -14,7 +15,7 @@ const HORNS: Record<VehicleKind, [number, number, number]> = {
   scooter: [659, 698, 0.16],
 };
 
-/** All sound is synthesised, so there are no audio files to load. */
+/** All sound is synthesised, so there are no audio files to load. The one exception is a song the player picks for flying. */
 export class Sound {
   private ctx: AudioContext | null = null;
   private out: GainNode | null = null;
@@ -25,6 +26,9 @@ export class Sound {
   private stage: GainNode | null = null;
   /** Whether to use the funny sounds. */
   funny = true;
+  private song: { buffer: AudioBuffer; gain: number } | null = null;
+  /** The song, while it plays. */
+  private flight: { source: AudioBufferSourceNode; gain: GainNode; since: number } | null = null;
 
   /** Browsers only allow audio after a tap or key press, so call this from one. */
   unlock() {
@@ -138,8 +142,60 @@ export class Sound {
     }
   }
 
+  /** The player's own song for flying, or null for none. */
+  setSong(clip: Clip | null) {
+    this.endSong();
+    this.song = null;
+    if (!clip || typeof AudioBuffer === "undefined") return;
+    const buffer = new AudioBuffer({ length: clip.sides[0].length, numberOfChannels: clip.sides.length, sampleRate: clip.rate });
+    clip.sides.forEach((side, i) => buffer.copyToChannel(side, i));
+    this.song = { buffer, gain: clip.gain };
+  }
+
+  /** Off the ramp: starts the player's song. Returns false if they have not picked one. */
+  fly() {
+    if (!this.song || !this.ctx || !this.out) return false;
+    this.endSong();
+    const source = this.ctx.createBufferSource();
+    source.buffer = this.song.buffer;
+    const gain = this.ctx.createGain();
+    const t = this.ctx.currentTime;
+    gain.gain.setValueAtTime(0, t);
+    gain.gain.linearRampToValueAtTime(this.song.gain, t + 0.06);
+    source.connect(gain).connect(this.out);
+    source.start();
+    const flight = { source, gain, since: t };
+    source.onended = () => {
+      gain.disconnect();
+      if (this.flight === flight) this.flight = null;
+    };
+    this.flight = flight;
+    return true;
+  }
+
+  /** Back on the road: the song finishes its line, then fades. */
+  fadeSong() {
+    if (!this.flight || !this.ctx) return;
+    const { source, gain, since } = this.flight;
+    const t = Math.max(this.ctx.currentTime, since + HEARD);
+    gain.gain.setTargetAtTime(0, t, 0.22);
+    source.stop(t + 1.1);
+  }
+
+  /** Stops the song at once. */
+  endSong() {
+    if (!this.flight || !this.ctx) return;
+    const { source, gain } = this.flight;
+    this.flight = null;
+    const t = this.ctx.currentTime;
+    gain.gain.cancelScheduledValues(t);
+    gain.gain.setTargetAtTime(0, t, 0.03);
+    source.stop(t + 0.2);
+  }
+
   /** Cuts the funny sounds short. */
   hush() {
+    this.endSong();
     this.stage?.disconnect();
     if (!this.ctx || !this.out) return;
     this.stage = this.ctx.createGain();
@@ -254,6 +310,8 @@ export class Sound {
     this.tone(220, 0, 0.4, 0.14, "triangle", 880);
   }
   spin() {
+    // Not over the song.
+    if (this.flight) return;
     this.tone(520, 0, 0.26, 0.1, "sine", 1180);
   }
   goal() {
