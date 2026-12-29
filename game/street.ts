@@ -192,7 +192,7 @@ export class Street {
     texture: string,
     profile: [number, number][],
     tile: number,
-    { rough, tint = 0xffffff, relief = 1, patchy = 0.45, columns, rows, shine = 0.95 }: {
+    { rough, tint = 0xffffff, relief = 1, patchy = 0.45, columns, rows, shine = 0.95, edge }: {
       rough?: (x: number, z: number) => number;
       tint?: number;
       relief?: number;
@@ -200,6 +200,7 @@ export class Street {
       columns?: number;
       rows?: number;
       shine?: number;
+      edge?: number;
     } = {},
   ) {
     const material = onRoad(
@@ -210,7 +211,7 @@ export class Street {
         color: tint,
         roughness: shine,
       }),
-      { shape: "ground", patchy, lamps: this.lamps },
+      { shape: "ground", patchy, lamps: this.lamps, edge },
     );
     this.own(material);
     const geometry = this.own(land(profile, tile, { rough, columns, rows }));
@@ -530,7 +531,7 @@ export class Street {
     const night = this.map.night === true;
     this.road({ shade: night ? 0.95 : 1.3, wet: night });
     for (const side of [-1, 1] as const) {
-      this.ground("concrete_pavers_03", [[side * (EDGE + 0.3), 0.19], [side * (EDGE + 5), 0.2], [side * (EDGE + 60), 0.2]], 3, { tint: 0xcfc6bc, patchy: 0.5 });
+      this.ground("concrete_pavers_03", [[side * (EDGE + 0.3), 0.19], [side * (EDGE + 5), 0.2], [side * (EDGE + 60), 0.2]], 3, { tint: 0xcfc6bc, patchy: 0.5, edge: EDGE + 60 });
       this.kerb(side, "#1f1e22", "#d8a51e");
       const names = side < 0
         ? ["b_shop", "b_old", "b_shutter", "b_flats", "b_asian", "b_shanty", "b_shutter", "b_fronts"]
@@ -846,7 +847,8 @@ export class Street {
       const wash = Math.sin(t * 0.55) * 0.5 + 0.5;
       relief.offset.set(t * 0.012, t * 0.02);
       sea.root.position.y = -0.86 + wash * 0.1;
-      surf.root.position.set(-wash * 1.6, -0.8 + wash * 0.12, 0);
+      surf.root.position.x = -wash * 1.6;
+      surf.root.position.y = -0.8 + wash * 0.12;
     });
   }
 }

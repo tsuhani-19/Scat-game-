@@ -34,9 +34,11 @@ npm run build   # writes a static site to out/
 - Pass between two vehicles for "Squeezed through", or dodge at the last moment for "Close one". Each one raises your points multiplier, up to ×5.
 - Jump potholes and speed breakers. Cones and red-and-white stakes mark them.
 - Coins, close calls, clean turns, tricks and ramps fill the turbo, and a lightning bolt fills it at once. Turbo adds another
-  75% and shoves traffic aside.
-- Ramps throw you over the traffic. Kickflips, shove-its and spins earn points.
-- There are 20 goals, done one at a time.
+  75% and sends traffic flying.
+- Ramps throw you over the traffic in slow motion. There is time for two big tricks, such as a backflip and a superman, and
+  two in one flight are worth double. Kickflips, shove-its and spins fit in an ordinary jump.
+- After a crash, jump or tap to skip straight to the score.
+- There are 22 goals, done one at a time.
 - A helmet saves you from one crash. A magnet pulls in coins.
 
 ## Roads
@@ -66,6 +68,9 @@ To add one, describe it in `game/maps.ts`, build its scenery in `game/street.ts`
   game itself runs on a straight road.
 - `game/assets.ts`: loads the models and photographs in `public/`, and frees them when you change road.
 - `game/human.ts`: skin, hair, cloth and faces: the shading that makes the skaters look real, and their blinks and glances.
+- `game/tricks.ts`: every trick, as turns, seconds and points. Add a line to add a trick.
+- `game/film.ts`: the film look: motion blur, glow, contact shadows and wet reflections. It turns itself down on slow devices.
+- `game/life.ts`: birds, lightning, rain splashes and flashing headlights.
 - `game/goals.ts`: the goals.
 - `game/engine.ts`: the game loop, collisions, scoring and camera.
 - `game/vehicles.ts`, `street.ts`, `props.ts`: vehicles, scenery and things on the road. `game/scenery.ts` repeats scenery

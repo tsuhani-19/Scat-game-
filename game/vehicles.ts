@@ -142,6 +142,13 @@ export class Garage {
     });
   }
 
+  /** Only near ones cast shadows. From further off nobody can tell. */
+  shade(vehicle: THREE.Object3D, near: boolean) {
+    if (vehicle.userData.shaded === near) return;
+    vehicle.userData.shaded = near;
+    for (const part of vehicle.children) part.castShadow = near && part !== vehicle.userData.beam;
+  }
+
   /** Switches the headlights off once a vehicle has gone past. */
   passed(vehicle: THREE.Object3D) {
     if (vehicle.userData.beam) vehicle.userData.beam.visible = false;

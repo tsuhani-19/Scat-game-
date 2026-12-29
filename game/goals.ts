@@ -8,6 +8,8 @@ export interface RunStats {
   turbos: number;
   shoves: number;
   turns: number;
+  /** Tricks big enough to need a ramp. */
+  flights: number;
   /** In km/h. */
   topSpeed: number;
 }
@@ -40,4 +42,6 @@ export const GOALS: Goal[] = [
   { text: "Reach 200 km/h", stat: "topSpeed", target: 200 },
   { text: "Do 15 tricks", stat: "tricks", target: 15 },
   { text: "Skate 3,000 metres", stat: "distance", target: 3000 },
+  { text: "Do 2 big tricks off ramps", stat: "flights", target: 2 },
+  { text: "Do 8 big tricks off ramps", stat: "flights", target: 8 },
 ];

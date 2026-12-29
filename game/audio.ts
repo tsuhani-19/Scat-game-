@@ -119,6 +119,24 @@ export class Sound {
   push() {
     this.burst(0.22, 0.3, 1500, 420);
   }
+  /** Something big going past close by. */
+  whoosh(size: number) {
+    this.burst(0.28 + size * 0.2, 0.22 + size * 0.2, 1500 - size * 500, 160);
+  }
+  /** The world slowing down, and speeding up again. */
+  slow() {
+    this.tone(150, 0, 0.7, 0.2, "sine", 42);
+    this.burst(0.8, 0.22, 2400, 110);
+  }
+  thunder() {
+    this.burst(2, 0.6, 420, 45);
+    this.tone(62, 0, 1.5, 0.16, "triangle", 34);
+  }
+  /** A flock taking off. */
+  flutter() {
+    if (!this.ctx) return;
+    for (let i = 0; i < 9; i++) setTimeout(() => this.burst(0.05, 0.1, 2600 - i * 130, 700), i * 55 + Math.random() * 25);
+  }
   /** Wheels sliding sideways. */
   skid() {
     this.burst(0.75, 0.42, 4200, 1300);

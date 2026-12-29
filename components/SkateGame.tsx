@@ -27,7 +27,7 @@ const EMPTY_HUD: Hud = {
   speed: 0,
   pace: 0,
   turn: null,
-  stats: { distance: 0, coins: 0, squeezes: 0, tricks: 0, ramps: 0, turbos: 0, shoves: 0, turns: 0, topSpeed: 0 },
+  stats: { distance: 0, coins: 0, squeezes: 0, tricks: 0, ramps: 0, turbos: 0, shoves: 0, turns: 0, flights: 0, topSpeed: 0 },
 };
 
 const HORN_TIP = "If you hear a horn, something is coming at you.";
@@ -74,8 +74,16 @@ export function SkateGame() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const gameRef = useRef<Game | null>(null);
   const [screen, setScreen] = useState<Screen>("loading");
-  const [hud, setHud] = useState(EMPTY_HUD);
-  const [pop, setPop] = useState<{ id: number; text: string; points: number } | null>(null);
+  /** The score display redraws itself, so the rest of the page can keep still. */
+  const feed = useRef<{ latest: Hud; show: Show | null }>({ latest: EMPTY_HUD, show: null });
+  const watch = useCallback((show: Show) => {
+    feed.current.show = show;
+    show(feed.current.latest);
+    return () => {
+      feed.current.show = null;
+    };
+  }, []);
+  const [pop, setPop] = useState<Pop | null>(null);
   const [result, setResult] = useState<(Result & { record: boolean }) | null>(null);
   const [map, setMap] = useState<GameMap>(MAPS[0]);
   const [person, setPerson] = useState<Person>(SKATERS[0]);
@@ -112,7 +120,8 @@ export function SkateGame() {
         savedMap,
         {
           onHud: (next) => {
-            setHud(next);
+            feed.current.latest = next;
+            feed.current.show?.(next);
             const goal = GOALS[done];
             if (!goal || next.stats[goal.stat] < goal.target) return;
             done++;
@@ -337,73 +346,7 @@ export function SkateGame() {
       />
 
       {playing && (
-        <div className="hud">
-          <div className="tally">
-            <p className="score" aria-label={`Score ${hud.score}`}>
-              {number.format(hud.score)}
-            </p>
-            <p className="coins" aria-label={`${hud.coins} coins`}>
-              <span className="coin-dot" aria-hidden="true" />
-              {hud.coins}
-            </p>
-            <p className="perk speed" aria-label={`${hud.speed} kilometres an hour`}>
-              {hud.speed} km/h
-              <span className="meter" style={{ transform: `scaleX(${hud.pace})` }} />
-            </p>
-            {hud.multiplier > 1 && (
-              <p className="combo" aria-label={`Points times ${hud.multiplier}`}>
-                ×{hud.multiplier}
-                <span className="meter" style={{ transform: `scaleX(${hud.comboLeft})` }} />
-              </p>
-            )}
-            {hud.helmet && <p className="perk helmet">Helmet</p>}
-            {hud.magnetLeft > 0 && (
-              <p className="perk magnet">
-                Magnet
-                <span className="meter" style={{ transform: `scaleX(${hud.magnetLeft})` }} />
-              </p>
-            )}
-          </div>
-          <div className="tools">
-            <MuteButton muted={muted} onClick={toggleMute} />
-            <button type="button" className="tool" onClick={pause} aria-label="Pause">
-              <svg viewBox="0 0 24 24" aria-hidden="true">
-                <path d="M7 5h4v14H7zM13 5h4v14h-4z" fill="currentColor" />
-              </svg>
-            </button>
-          </div>
-          <button
-            type="button"
-            className={`turbo${hud.turbo ? " burning" : hud.fuel >= 1 ? " ready" : ""}`}
-            // Reacts on touch-down, and never takes the focus away from the keys.
-            onPointerDown={(e) => {
-              e.preventDefault();
-              turbo();
-            }}
-            aria-label={hud.turbo ? "Turbo on" : hud.fuel >= 1 ? "Use turbo" : `Turbo ${Math.floor(hud.fuel * 100)}% full`}
-            tabIndex={-1}
-          >
-            <span className="tank" style={{ transform: `scaleY(${hud.fuel})` }} />
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              <path d="M13.500 2 5 13.500h5.500L9.500 22 19 9.800h-6z" fill="currentColor" />
-            </svg>
-            <kbd>Shift</kbd>
-          </button>
-          {hud.turn && (
-            <p className={`turn-sign ${hud.turn}`} role="status">
-              <svg viewBox="0 0 100 60" aria-hidden="true">
-                <path d="M4 6h18l22 24-22 24H4l22-24zM50 6h18l22 24-22 24H50l22-24z" fill="currentColor" />
-              </svg>
-              Turn {hud.turn}
-            </p>
-          )}
-          {pop && !hud.turn && (
-            <p key={pop.id} className="pop" role="status">
-              {pop.text}
-              {pop.points > 0 && <span> +{number.format(pop.points)}</span>}
-            </p>
-          )}
-        </div>
+        <ScoreBoard watch={watch} pop={pop} muted={muted} onMute={toggleMute} onPause={pause} onTurbo={turbo} />
       )}
 
       {!playing && (
@@ -525,6 +468,96 @@ export function SkateGame() {
   );
 }
 
+interface Pop {
+  id: number;
+  text: string;
+  points: number;
+}
+type Show = (hud: Hud) => void;
+
+/** Everything shown over the road during a run. */
+function ScoreBoard({ watch, pop, muted, onMute, onPause, onTurbo }: {
+  /** Starts sending the score here, and returns a way to stop. */
+  watch: (show: Show) => () => void;
+  pop: Pop | null;
+  muted: boolean;
+  onMute: () => void;
+  onPause: () => void;
+  onTurbo: () => void;
+}) {
+  const [hud, setHud] = useState(EMPTY_HUD);
+  useEffect(() => watch(setHud), [watch]);
+  return (
+    <div className="hud">
+      <div className="tally">
+        <p className="score" aria-label={`Score ${hud.score}`}>
+          {number.format(hud.score)}
+        </p>
+        <p className="coins" aria-label={`${hud.coins} coins`}>
+          <span className="coin-dot" aria-hidden="true" />
+          {hud.coins}
+        </p>
+        <p className="perk speed" aria-label={`${hud.speed} kilometres an hour`}>
+          {hud.speed} km/h
+          <span className="meter" style={{ transform: `scaleX(${hud.pace})` }} />
+        </p>
+        {hud.multiplier > 1 && (
+          <p className="combo" aria-label={`Points times ${hud.multiplier}`}>
+            ×{hud.multiplier}
+            <span className="meter" style={{ transform: `scaleX(${hud.comboLeft})` }} />
+          </p>
+        )}
+        {hud.helmet && <p className="perk helmet">Helmet</p>}
+        {hud.magnetLeft > 0 && (
+          <p className="perk magnet">
+            Magnet
+            <span className="meter" style={{ transform: `scaleX(${hud.magnetLeft})` }} />
+          </p>
+        )}
+      </div>
+      <div className="tools">
+        <MuteButton muted={muted} onClick={onMute} />
+        <button type="button" className="tool" onClick={onPause} aria-label="Pause">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M7 5h4v14H7zM13 5h4v14h-4z" fill="currentColor" />
+          </svg>
+        </button>
+      </div>
+      <button
+        type="button"
+        className={`turbo${hud.turbo ? " burning" : hud.fuel >= 1 ? " ready" : ""}`}
+        // Reacts on touch-down, and never takes the focus away from the keys.
+        onPointerDown={(e) => {
+          e.preventDefault();
+          onTurbo();
+        }}
+        aria-label={hud.turbo ? "Turbo on" : hud.fuel >= 1 ? "Use turbo" : `Turbo ${Math.floor(hud.fuel * 100)}% full`}
+        tabIndex={-1}
+      >
+        <span className="tank" style={{ transform: `scaleY(${hud.fuel})` }} />
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M13.500 2 5 13.500h5.500L9.500 22 19 9.800h-6z" fill="currentColor" />
+        </svg>
+        <kbd>Shift</kbd>
+      </button>
+      {hud.turn && (
+        <p className={`turn-sign ${hud.turn}`} role="status">
+          <svg viewBox="0 0 100 60" aria-hidden="true">
+            <path d="M4 6h18l22 24-22 24H4l22-24zM50 6h18l22 24-22 24H50l22-24z" fill="currentColor" />
+          </svg>
+          Turn {hud.turn}
+        </p>
+      )}
+      {pop && !hud.turn && (
+        <p key={pop.id} className="pop" role="status">
+          {pop.text}
+          {pop.points > 0 && <span> +{number.format(pop.points)}</span>}
+        </p>
+      )}
+    </div>
+  );
+}
+
 /** Every menu is painted on the back of a truck. */
 function Tailgate({
   best,
@@ -606,13 +639,13 @@ function Controls() {
           <kbd>↑</kbd> push <kbd>↓</kbd> sit low and brake
         </li>
         <li>
-          <kbd>Space</kbd> jump, again for a trick
+          <kbd>Space</kbd> jump, again in the air for a trick
         </li>
         <li>
           <kbd>Shift</kbd> turbo
         </li>
       </ul>
-      <p className="controls swipes">Swipe to move and turn, up to jump, down to sit and brake. Tap to push.</p>
+      <p className="controls swipes">Swipe to move and turn, up to jump, down to sit and brake. Tap to push, or to do a trick in the air.</p>
     </>
   );
 }

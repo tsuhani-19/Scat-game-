@@ -11,7 +11,9 @@ const STEP = 3;
 const BACK = 30;
 
 /** The middle of the road every few metres: x, metres ahead, direction, height. */
-const path = { value: Array.from({ length: SAMPLES }, () => new THREE.Vector4()) };
+const points = Array.from({ length: SAMPLES }, () => new THREE.Vector4());
+/** The same as a picture, sent to the graphics card once a frame however many things are drawn. */
+const path = { value: new THREE.DataTexture(new Float32Array(SAMPLES * 4), SAMPLES, 1, THREE.RGBAFormat, THREE.FloatType) };
 /** How far the skater has come, so patterns stay put on the ground. */
 export const travelled = { value: 0 };
 /** Where the skater is across the road, so nothing hides them. */
@@ -28,7 +30,7 @@ export function layRoad(curvature: (d: number) => number, height: (d: number) =>
     let turn = 0;
     for (let i = start; i >= 0 && i < SAMPLES; i += way) {
       const d = (i - start) * STEP;
-      path.value[i].set(x, ahead, turn, height(d));
+      points[i].set(x, ahead, turn, height(d));
       // Turn half, move, turn the other half: close enough to a true curve.
       const half = (curvature(d + (way * STEP) / 2) * STEP * way) / 2;
       turn += half;
@@ -37,28 +39,32 @@ export function layRoad(curvature: (d: number) => number, height: (d: number) =>
       turn += half;
     }
   }
+  const data = path.value.image.data as Float32Array;
+  points.forEach((p, i) => p.toArray(data, i * 4));
+  path.value.needsUpdate = true;
 }
 
 /** Where the middle of the road is `d` metres ahead, seen from the skater, and which way it points. */
 export function roadAt(d: number) {
   const t = THREE.MathUtils.clamp((d + BACK) / STEP, 0, SAMPLES - 1.001);
   const i = Math.floor(t);
-  const p = path.value[i].clone().lerp(path.value[i + 1], t - i);
+  const p = points[i].clone().lerp(points[i + 1], t - i);
   return { x: p.x, ahead: p.y, turn: p.z, y: p.w };
 }
 
 const BEND = `
-uniform vec4 uPath[${SAMPLES}];
+uniform highp sampler2D uPath;
+vec4 pathAt(int i) { return texelFetch(uPath, ivec2(i, 0), 0); }
 attribute float pivot;
 float onPath(float d) { return clamp(d, ${(-BACK).toFixed(1)}, ${((SAMPLES - 1) * STEP - BACK - 0.01).toFixed(2)}); }
 vec4 roadPoint(float d) {
   float t = (d + ${BACK.toFixed(1)}) / ${STEP.toFixed(1)};
   int i = int(t);
-  return mix(uPath[i], uPath[i + 1], t - float(i));
+  return mix(pathAt(i), pathAt(i + 1), t - float(i));
 }
 float roadCurve(float d) {
   int i = int((d + ${BACK.toFixed(1)}) / ${STEP.toFixed(1)});
-  return (uPath[i + 1].z - uPath[i].z) / ${STEP.toFixed(1)};
+  return (pathAt(i + 1).z - pathAt(i).z) / ${STEP.toFixed(1)};
 }
 vec4 bendRoad(vec3 world, float d) {
   d = onPath(d);
@@ -95,6 +101,8 @@ export interface Look {
   tint?: [number, number, number];
   /** Lit by the street lamps. */
   lamps?: number;
+  /** How far to the side the ground ends. It fades into the haze before that. */
+  edge?: number;
   /** Legs that walk. */
   walks?: boolean;
 }
@@ -130,11 +138,11 @@ function alike(material: THREE.MeshStandardMaterial) {
 
 /** Makes a material follow the road. Everything on it needs this. */
 export function onRoad<T extends THREE.Material>(material: T, look: Look = {}): T {
-  const { shape = "solid", fades, snow = 0, patchy = 0, lamps = 0, walks } = look;
+  const { shape = "solid", fades, snow = 0, patchy = 0, lamps = 0, edge = 0, walks } = look;
   const depth = material instanceof THREE.MeshDepthMaterial;
   if (material instanceof THREE.MeshStandardMaterial) alike(material);
   // Amounts are passed in, not written into the program, so programs can be shared.
-  const amounts = { value: new THREE.Vector3(snow, patchy, lamps) };
+  const amounts = { value: new THREE.Vector4(snow, patchy, lamps, edge) };
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, { uPath: path, uTravel: travelled, uClock: clock, uRider: riderAt, uAmounts: amounts });
     const instanced = "mat4 spot = modelMatrix;\n#ifdef USE_INSTANCING\nspot = modelMatrix * instanceMatrix;\n#endif\n";
@@ -193,7 +201,7 @@ export function onRoad<T extends THREE.Material>(material: T, look: Look = {}): 
     shader.fragmentShader = shader.fragmentShader
       .replace(
         "#include <common>",
-        `#include <common>\n${NOISE}\nuniform float uTravel;\nuniform float uRider;\nuniform vec3 uAmounts;\nvarying vec3 vPlace;\nvarying float vUpward;`,
+        `#include <common>\n${NOISE}\nuniform float uTravel;\nuniform float uRider;\nuniform vec4 uAmounts;\nvarying vec3 vPlace;\nvarying float vUpward;`,
       )
       .replace(
         "#include <clipping_planes_fragment>",
@@ -218,9 +226,16 @@ export function onRoad<T extends THREE.Material>(material: T, look: Look = {}): 
                  * (0.3 + 0.7 * lampAt * lampAt) * exp(-abs(abs(vPlace.x) - 5.0) * 0.05) * uAmounts.z;`
             : ""
         }`,
-      );
+      )
+      .replace("#include <fog_fragment>", `#include <fog_fragment>
+        #ifdef USE_FOG
+          // Tall things in thick haze thin out, so the sky behind shows and not their outline.
+          float thin = smoothstep(0.62, 0.97, smoothstep(fogNear, fogFar, vFogDepth)) * smoothstep(1.5, 5.0, vPlace.y);
+          if (fract(52.9829189 * fract(dot(floor(gl_FragCoord.xy) + 0.5, vec2(0.06711056, 0.00583715)))) < thin) discard;
+        #endif
+        ${edge ? "gl_FragColor.rgb = mix(gl_FragColor.rgb, fogColor, smoothstep(uAmounts.w * 0.35, uAmounts.w * 0.95, abs(vPlace.x)));" : ""}`);
   };
-  material.customProgramCacheKey = () => `road ${shape} ${!!fades} ${snow > 0} ${patchy > 0} ${lamps > 0} ${!!walks}`;
+  material.customProgramCacheKey = () => `road ${shape} ${!!fades} ${snow > 0} ${patchy > 0} ${lamps > 0} ${edge > 0} ${!!walks}`;
   return material;
 }
 

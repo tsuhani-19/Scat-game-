@@ -223,14 +223,14 @@ export function buildHazards(map: GameMap, kit: Kit): Record<"pothole" | "breake
 export function buildPickups(): Record<Exclude<PropKind, "pothole" | "breaker">, Part[]> {
   const gold = solid({ color: 0xffb52e, metalness: 1, roughness: 0.24, emissive: 0x8a4a00, emissiveIntensity: 0.35 });
   const coin = merge([
-    new THREE.CylinderGeometry(0.3, 0.3, 0.05, 36).rotateX(Math.PI / 2),
-    new THREE.TorusGeometry(0.3, 0.035, 10, 40),
+    new THREE.CylinderGeometry(0.3, 0.3, 0.05, 28).rotateX(Math.PI / 2),
+    new THREE.TorusGeometry(0.3, 0.035, 6, 28),
     // A rupee sign, raised on both faces.
     ...[1, -1].flatMap((side) => [
       new THREE.BoxGeometry(0.24, 0.028, 0.02).translate(0, 0.13, side * 0.03),
       new THREE.BoxGeometry(0.24, 0.028, 0.02).translate(0, 0.055, side * 0.03),
       new THREE.BoxGeometry(0.03, 0.2, 0.02).rotateZ(0.7).translate(-0.01, -0.09, side * 0.03),
-      new THREE.TorusGeometry(0.062, 0.014, 6, 16, Math.PI).rotateZ(-Math.PI / 2).translate(0.01, 0.07, side * 0.03),
+      new THREE.TorusGeometry(0.062, 0.014, 4, 8, Math.PI).rotateZ(-Math.PI / 2).translate(0.01, 0.07, side * 0.03),
     ]),
   ]);
 

@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { loadLight, loadTexture } from "./assets.ts";
+import { UNTONE, untone } from "./film.ts";
 import type { GameMap } from "./maps.ts";
 
 /**
@@ -28,25 +29,30 @@ function moonlit(light: THREE.DataTexture) {
 export class Sky {
   readonly root: THREE.Mesh;
   private readonly offset: number;
-  private readonly uniforms = { uHaze: { value: new THREE.Vector3() }, uDust: { value: 0 } };
+  private readonly uniforms = { uHaze: { value: new THREE.Vector3() }, uDust: { value: 0 }, uFlash: { value: 0 } };
 
-  static async load(map: GameMap) {
+  /** `filmed` when the picture goes through the film look, which sets its own tone. */
+  static async load(map: GameMap, filmed: boolean) {
     const [picture, light] = await Promise.all([loadTexture(`sky/${map.id}`), loadLight(map.id)]);
     if (map.night) moonlit(light);
-    return new Sky(map, picture, light);
+    return new Sky(map, picture, light, filmed);
   }
 
   private constructor(
     private readonly map: GameMap,
     picture: THREE.Texture,
     readonly light: THREE.DataTexture,
+    filmed: boolean,
   ) {
     // The photograph stops a little below the horizon.
     const dome = new THREE.SphereGeometry(520, 64, 32, 0, Math.PI * 2, 0, Math.PI * 0.56);
     const uv = dome.getAttribute("uv");
     for (let i = 0; i < uv.count; i++) uv.setX(i, 1 - uv.getX(i));
     picture.wrapT = THREE.ClampToEdgeWrapping;
-    const haze = new THREE.Color(map.haze.color).getRGB({ r: 0, g: 0, b: 0 }, THREE.SRGBColorSpace);
+    const { exposure } = map.light;
+    const haze = filmed
+      ? untone(new THREE.Color(map.haze.color), exposure)
+      : new THREE.Color(map.haze.color).getRGB({ r: 0, g: 0, b: 0 }, THREE.SRGBColorSpace);
     this.uniforms.uHaze.value.set(haze.r, haze.g, haze.b);
     const material = new THREE.MeshBasicMaterial({
       map: picture, side: THREE.BackSide, fog: false, toneMapped: false, depthWrite: false,
@@ -57,14 +63,18 @@ export class Sky {
         .replace("#include <common>", "#include <common>\nvarying float vUp;")
         .replace("#include <begin_vertex>", "#include <begin_vertex>\nvUp = normalize(position).y;");
       shader.fragmentShader = shader.fragmentShader
-        .replace("#include <common>", "#include <common>\nvarying float vUp;\nuniform vec3 uHaze;\nuniform float uDust;")
+        .replace("#include <common>", "#include <common>\nvarying float vUp;\nuniform vec3 uHaze;\nuniform float uDust;\nuniform float uFlash;" + UNTONE)
         .replace(
           "#include <colorspace_fragment>",
           `#include <colorspace_fragment>
+          ${filmed ? `gl_FragColor.rgb = untone(gl_FragColor.rgb, ${exposure.toFixed(3)});` : ""}
+          // Clouds lit from inside by lightning.
+          gl_FragColor.rgb *= 1.0 + uFlash * (2.0 + gl_FragColor.b * 6.0);
           float thick = max(smoothstep(0.13, 0.0, vUp) * 0.94, uDust * smoothstep(1.2, 0.0, vUp));
           gl_FragColor.rgb = mix(gl_FragColor.rgb, uHaze, thick);`,
         );
     };
+    material.customProgramCacheKey = () => `sky ${filmed} ${exposure}`;
     this.root = new THREE.Mesh(dome, material);
     this.root.renderOrder = -1;
     this.root.frustumCulled = false;
@@ -79,6 +89,10 @@ export class Sky {
     const across = (sunAcross - ahead) * Math.PI * 2 - heading;
     const up = THREE.MathUtils.degToRad(sunUp);
     sun.set(Math.sin(across) * Math.cos(up), Math.sin(up), -Math.cos(across) * Math.cos(up));
+  }
+
+  setFlash(amount: number) {
+    this.uniforms.uFlash.value = amount;
   }
 
   setDust(amount: number) {

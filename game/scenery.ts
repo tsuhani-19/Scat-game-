@@ -7,7 +7,10 @@ export const LOOP = 300;
 /** How far behind the camera things go before they come round again. */
 const BEHIND = 36;
 /** Only things this near cast shadows. */
-const SHADOWS = 62;
+const SHADOWS = 46;
+/** Things wholly this far behind the skater are out of sight, and their shadows a little later. */
+const GONE = 9;
+const SHADOW_GONE = 22;
 /** Ground is laid in pieces this long. */
 export const PIECE = 60;
 
@@ -34,7 +37,10 @@ export interface Skin {
  */
 export class Batch {
   readonly root = new THREE.Group();
-  private readonly spots: { at: number; matrix: Float32Array }[];
+  /** `z` is where a copy was last sent to the graphics card, `now` where it should be. */
+  private readonly spots: { at: number; matrix: Float32Array; ahead: number; set: number; z: number; now: number }[];
+  /** How far the skater had come at that time. */
+  private origin = 0;
   private readonly sets: { matrices: THREE.InstancedBufferAttribute; meshes: THREE.InstancedMesh[] }[] = [];
 
   constructor(
@@ -43,10 +49,18 @@ export class Batch {
     private readonly options: { reach?: number; shadow?: boolean; receive?: boolean } = {},
   ) {
     const m = new THREE.Matrix4();
+    // How far each copy stretches ahead of the point it stands on.
+    let [ahead, round] = [0, 0];
+    for (const { geometry } of skins) {
+      if (!geometry.boundingBox) geometry.computeBoundingBox();
+      const { min, max } = geometry.boundingBox as THREE.Box3;
+      ahead = Math.max(ahead, -min.z);
+      round = Math.max(round, Math.hypot(Math.max(-min.x, max.x), Math.max(-min.z, max.z)));
+    }
     this.spots = spots.map(({ at, x, y = 0, yaw = 0, size = 1 }) => {
       const scale = typeof size === "number" ? new THREE.Vector3(size, size, size) : new THREE.Vector3(...size);
       m.compose(new THREE.Vector3(x, y, 0), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw), scale);
-      return { at, matrix: new Float32Array(m.elements) };
+      return { at, matrix: new Float32Array(m.elements), ahead: (yaw ? round : ahead) * Math.max(scale.x, scale.z), set: -2, z: 0, now: 0 };
     });
     for (const casts of options.shadow ? [true, false] : [false]) {
       const matrices = new THREE.InstancedBufferAttribute(new Float32Array(spots.length * 16), 16);
@@ -58,6 +72,8 @@ export class Batch {
         mesh.receiveShadow = options.receive !== false;
         mesh.frustumCulled = false;
         if (shadow) mesh.customDepthMaterial = shadow;
+        // They never move themselves; only their copies do.
+        mesh.matrixAutoUpdate = false;
         this.root.add(mesh);
         return mesh;
       });
@@ -67,23 +83,38 @@ export class Batch {
 
   update(s: number) {
     const { reach = 240 } = this.options;
-    const counts = this.sets.map(() => 0);
-    for (const { at, matrix } of this.spots) {
-      const z = BEHIND - ((((at - s + BEHIND) % LOOP) + LOOP) % LOOP);
-      if (-z > reach) continue;
-      const set = this.sets.length > 1 && z < -SHADOWS ? 1 : 0;
-      const out = this.sets[set].matrices.array as Float32Array;
-      const to = counts[set]++ * 16;
-      out.set(matrix, to);
-      out[to + 14] = z;
+    const split = this.sets.length > 1;
+    // Between changes the whole batch slides as one, and nothing is sent to the graphics card.
+    let slid = s - this.origin;
+    let changed = false;
+    for (const spot of this.spots) {
+      const z = BEHIND - ((((spot.at - s + BEHIND) % LOOP) + LOOP) % LOOP);
+      const set = -z > reach || z - spot.ahead > (split ? SHADOW_GONE : GONE) ? -1 : split && z < -SHADOWS ? 1 : 0;
+      if (set !== spot.set || (set >= 0 && Math.abs(z - spot.z - slid) > 0.001)) changed = true;
+      spot.set = set;
+      spot.now = z;
     }
-    this.sets.forEach(({ matrices, meshes }, i) => {
-      matrices.needsUpdate = true;
-      for (const mesh of meshes) {
-        mesh.count = counts[i];
-        mesh.visible = counts[i] > 0;
+    if (changed) {
+      this.origin = s;
+      slid = 0;
+      const counts = this.sets.map(() => 0);
+      for (const spot of this.spots) {
+        spot.z = spot.now;
+        if (spot.set < 0) continue;
+        const out = this.sets[spot.set].matrices.array as Float32Array;
+        const to = counts[spot.set]++ * 16;
+        out.set(spot.matrix, to);
+        out[to + 14] = spot.z;
       }
-    });
+      this.sets.forEach(({ matrices, meshes }, i) => {
+        if (counts[i]) matrices.needsUpdate = true;
+        for (const mesh of meshes) {
+          mesh.count = counts[i];
+          mesh.visible = counts[i] > 0;
+        }
+      });
+    }
+    this.root.position.z = slid;
   }
 }
 

@@ -3,6 +3,7 @@ import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { DECK, buildBoard } from "./board.ts";
 import { Face, blow, humanise, looseHair } from "./human.ts";
 import type { Person, SkaterId } from "./skaters.ts";
+import type { Trick } from "./tricks.ts";
 
 /*
  * The player. The body is a real rigged human model (Microsoft Rocketbox, MIT
@@ -71,8 +72,6 @@ interface Body {
   board: THREE.Group;
 }
 
-export type Trick = "kickflip" | "shove-it" | "spin";
-
 export interface Motion {
   /** Steering, -1 to 1. */
   lateral: number;
@@ -91,6 +90,8 @@ export interface Motion {
   trick: Trick | null;
   /** Progress of the trick, 0 to 1. */
   turn: number;
+  /** 0 to 1 while flying high off a ramp. */
+  soar: number;
   /** 0 to 1 while the turbo is on. */
   turbo: number;
   /** How fast the air goes past, about 0 to 2. */
@@ -121,8 +122,13 @@ export class Skater {
   private wanted = "";
   private helmetOn = false;
   private clock = 0;
+  /** Which way the board points, apart from any somersault. */
+  private yaw = 0;
+  /** How firmly the back hand holds the board. */
+  private grip = 0;
   private fallFrom = 0;
   private fallYaw = 0;
+  private fallHeight = 0;
   private readonly tail = new THREE.Object3D();
   private readonly euler = new THREE.Euler();
   private readonly q = new THREE.Quaternion();
@@ -168,6 +174,8 @@ export class Skater {
     this.root.rotation.set(0, 0, 0);
     this.root.position.set(0, 0, 0);
     this.rig.rotation.set(0, 0, 0);
+    this.rig.position.set(0, 0, 0);
+    this.grip = 0;
     this.root.visible = true;
     this.setHelmet(false);
   }
@@ -207,8 +215,12 @@ export class Skater {
   /**
    * Bends a leg so the sole rests at `sole` (in the rig: x right, y up, z
    * backwards), with the toes turned by `yaw` and the shoe tilted with the board.
+   * `amount` blends it in from where it was.
    */
-  private plant(leg: Leg, sole: THREE.Vector3, yaw: number, tilt: THREE.Quaternion) {
+  private plant(leg: Leg, sole: THREE.Vector3, yaw: number, tilt: THREE.Quaternion, amount = 1) {
+    if (amount <= 0) return;
+    const joints = [leg.thigh.bone, leg.calf.bone, leg.foot.bone];
+    const before = amount < 1 ? joints.map((bone) => bone.quaternion.clone()) : [];
     // Everything below is in the body's own axes.
     const toBody = this.turn.quaternion.clone().invert();
     const shoe = toBody
@@ -238,6 +250,13 @@ export class Skater {
     leg.calf.bone.updateWorldMatrix(false, false);
     this.aim(leg.calf, this.q.setFromRotationMatrix(frame(shin, hinge).multiply(leg.lowerRest)).clone());
     this.aim(leg.foot, shoe);
+    before.forEach((loose, i) => joints[i].quaternion.slerpQuaternions(loose, joints[i].quaternion.clone(), amount));
+  }
+
+  /** Turns the board and rider about the middle of the rider, not their wheels. */
+  private somersault(turn: THREE.Quaternion, yaw: number) {
+    this.rig.quaternion.copy(turn).multiply(this.q.setFromAxisAngle(UP, yaw));
+    this.rig.position.copy(MIDDLE).sub(this.v.copy(MIDDLE).applyQuaternion(turn));
   }
 
   /** Bends an arm so its hand reaches `spot` (in the rig). `amount` blends it in from where it was. */
@@ -301,52 +320,73 @@ export class Skater {
     const lean = THREE.MathUtils.clamp(steer * 0.24 + carve * 0.36 * (1 - slide) + m.slide * 0.5 + weave * 0.06, -0.62, 0.62);
     const heading = -steer * 0.3 - carve * 0.14 * (1 - slide) - m.slide * 0.8 + weave * 0.16;
     this.root.rotation.z = -lean * (1 - tuck * 0.5);
-    const whirl = m.trick === "spin" ? smooth(m.turn, 0, 1) * TAU : 0;
-    this.rig.rotation.y = heading * (1 - m.facing) + Math.PI * m.facing + whirl;
+    const { trick } = m;
+    const through = trick ? smooth(m.turn, 0, 1) * TAU : 0;
+    // Holds a pose through the middle of a trick.
+    const pose = trick ? smooth(m.turn, 0, 0.3) * (1 - smooth(m.turn, 0.72, 1)) : 0;
+    const superman = trick?.pose === "superman" ? pose : 0;
+    const airwalk = trick?.pose === "airwalk" ? pose : 0;
+    const free = Math.max(superman, airwalk);
+    const flipping = trick?.flip ? pose : 0;
+    this.yaw = heading * (1 - m.facing) + Math.PI * m.facing + (trick?.spin ?? 0) * through;
+    const over = new THREE.Quaternion().setFromAxisAngle(this.v.set(1, 0, trick?.tilt ?? 0).normalize(), (trick?.flip ?? 0) * through);
+    // Flying flat out, chest down, with the board held out in front.
+    const prone = new THREE.Quaternion().setFromAxisAngle(RIGHT, superman * -1.3);
+    this.somersault(over.clone().multiply(prone), this.yaw);
 
     // The board: nose up as it pops, level at the top, then flat to land.
     const pop = bump(flight, 0, 0.45) * 0.55 - bump(flight, 0.4, 1) * 0.14;
-    const flip = m.trick === "kickflip" ? smooth(m.turn, 0, 1) : 0;
-    const shove = m.trick === "shove-it" ? smooth(m.turn, 0, 1) : 0;
-    const loose = m.trick === "kickflip" || m.trick === "shove-it" ? Math.sin(m.turn * Math.PI) : 0;
+    const flip = (trick?.roll ?? 0) * through;
+    const shove = (trick?.shove ?? 0) * through;
+    const loose = trick?.roll || trick?.shove ? Math.sin(m.turn * Math.PI) : 0;
     const pitch = pop * (1 - loose) * (1 - turbo * 0.5);
     // Its wheels stay flat on the road while the rider leans over it.
-    const level = this.rig.quaternion.clone().invert().multiply(this.root.quaternion.clone().invert()).multiply(this.rig.quaternion);
+    const upright = over.multiply(this.q.setFromAxisAngle(UP, this.yaw));
+    const level = this.rig.quaternion.clone().invert().multiply(this.root.quaternion.clone().invert()).multiply(upright);
     this.deck.quaternion.copy(level).multiply(this.q.setFromAxisAngle(RIGHT, pitch));
     this.deck.position.set(0, Math.sin(Math.max(0, pitch)) * 0.24, 0);
-    board.rotation.set(0, shove * TAU, flip * TAU, "YXZ");
+    const stand = DECK + this.deck.position.y;
+    if (superman > 0) this.deck.position.lerp(this.v.set(0, 1.72, -0.42), superman);
+    if (airwalk > 0) {
+      this.deck.position.lerp(this.v.set(0.24, 0.86, -0.46), airwalk);
+      this.deck.quaternion.multiply(this.q.setFromAxisAngle(RIGHT, airwalk * 0.7));
+    }
+    board.rotation.set(0, shove, flip, "YXZ");
     board.position.y = loose * -0.04;
     // The trucks let the deck tilt towards the turn.
     board.children[0].rotation.z = -(steer * 0.1 + carve * 0.1) + weave * 0.05;
 
     // The rider stands side-on, and turns to face the road for a kick.
-    const open = off * 0.85 + turbo * 0.34 + brake * 0.2;
+    const open = mix(off * 0.85 + turbo * 0.34 + brake * 0.2, 1.5, superman) + airwalk * 0.5;
     this.turn.rotation.y = Math.PI / 2 + open;
+    // High in the air the back hand takes hold of the board.
+    const grab = m.soar * (trick?.roll || trick?.shove || free > 0 ? 0 : 1);
+    this.grip = THREE.MathUtils.damp(this.grip, grab, 12, dt);
     const breathe = Math.sin(this.clock * 1.9) * 0.008;
-    const crouch = Math.min(
-      0.56,
+    const crouch = mix(Math.min(
+      0.58,
       0.13 + tuck * 0.26 + bump(flight, 0.86, 1.2) * 0.12 + turbo * 0.32 + slide * 0.32 + Math.abs(steer) * 0.07 +
-        Math.abs(carve) * 0.12 * (1 - slide) + off * 0.05 + brake * 0.42 + breathe,
-    );
+        Math.abs(carve) * 0.12 * (1 - slide) + off * 0.05 + brake * 0.42 + breathe + this.grip * 0.22 + flipping * 0.16,
+    ), 0.02, free);
     // Over the front foot while kicking, over the back one while braking.
     const weight = off * 0.21 + turbo * 0.04 - brake * 0.05 + pop * -0.08;
     // Hips hang to the inside of a turn.
     const across = off * 0.03 - 0.05 - turbo * 0.05 + m.slide * 0.13 + carve * 0.05 - brake * 0.1;
     const hips = this.v.set(across, 0, -weight).applyQuaternion(this.turn.quaternion.clone().invert());
-    model.position.set(hips.x, DECK + this.deck.position.y - crouch, hips.z);
+    model.position.set(hips.x, stand - crouch, hips.z);
 
     // Look where the board is going: the twist is shared from the hips up.
-    const look = 1.28 - open * 0.92 + m.facing * 0.1;
+    const look = (1.28 - open * 0.92 + m.facing * 0.1) * (1 - superman);
     // On their toes they fold forwards; on their heels they sit back.
     const toes = Math.max(0, m.slide);
     const heels = Math.max(0, -m.slide);
-    const bend = 0.16 + turbo * 0.86 + toes * 0.62 + heels * 0.42 + Math.abs(carve) * 0.12 + tuck * 0.24 + off * 0.26 + brake * 0.42;
+    const bend = 0.16 + turbo * 0.86 + toes * 0.62 + heels * 0.42 + Math.abs(carve) * 0.12 + tuck * 0.24 + off * 0.26 + brake * 0.42 + this.grip * 0.34 + flipping * 0.2 - free * 0.55;
     this.set("Pelvis", bend * 0.35, look * 0.08, -off * 0.05);
     this.set("Spine1", bend * 0.4, look * 0.17, turbo * 0.08);
     this.set("Spine2", bend * 0.35, look * 0.19, turbo * 0.08);
-    this.set("Neck", -bend * 0.42, look * 0.26 - steer * 0.1);
+    this.set("Neck", -bend * 0.42 - superman * 0.45, look * 0.26 - steer * 0.1);
     // The head stays level however far the body leans.
-    this.set("Head", -bend * 0.5, look * 0.32 - steer * 0.16 - carve * 0.14, lean * 0.3);
+    this.set("Head", -bend * 0.5 - superman * 0.4, look * 0.32 - steer * 0.16 - carve * 0.14, lean * 0.3);
 
     // Arms out for balance. L leads, R trails.
     const wave = Math.sin(this.clock * 1.9 + 1) * 0.04;
@@ -356,7 +396,7 @@ export class Skater {
       const lead = side === 1 ? 1 : 0;
       const out =
         -0.5 + wave * side + tuck * 0.66 + slide * (lead ? 0.75 : 0.2) + Math.abs(steer) * 0.32 + Math.abs(carve) * 0.34 - off * 0.2 +
-        brake * (lead ? 0.5 : 0.1) + turbo * (lead ? 0 : -0.15);
+        brake * (lead ? 0.5 : 0.1) + turbo * (lead ? 0 : -0.15) + this.grip * (lead ? 0.75 : 0) + airwalk * (lead ? 0 : 0.7);
       this.set(`${arm}_Clavicle`, 0, 0, side * (tuck * 0.1 + Math.abs(carve) * 0.05));
       this.set(`${arm}_UpperArm`, -0.14 - bend * 0.5 + side * swing * 0.65 + turbo * 1.05, 0, side * out);
       this.elbow(side, mix(0.55, 0.26, Math.max(tuck, slide)) + off * 0.25 + turbo * 0.25 * (1 - lead));
@@ -368,7 +408,17 @@ export class Skater {
     const tilt = this.deck.quaternion;
     const spot = (along: number) =>
       new THREE.Vector3(0, DECK + loose * 0.13, -along).applyQuaternion(tilt).add(this.deck.position);
-    this.plant(legs.L, spot(FRONT_FOOT + tuck * 0.02), 0.5 + off * 0.34 - open, tilt);
+    if (free > 0) {
+      // Legs trail straight behind, or stride through the air.
+      const stride = Math.sin(m.turn * TAU) * 0.35;
+      this.set("L_Thigh", mix(0.12, -0.75 - stride, airwalk), 0, 0.07);
+      this.set("R_Thigh", mix(0.2, 0.6 + stride, airwalk), 0, -0.07);
+      this.set("L_Calf", mix(0.18, 0.5, airwalk));
+      this.set("R_Calf", mix(0.42, 0.75, airwalk));
+      this.set("L_Foot", 0.5);
+      this.set("R_Foot", 0.5);
+    }
+    this.plant(legs.L, spot(FRONT_FOOT + tuck * 0.02), 0.5 + off * 0.34 - open, tilt, 1 - free);
 
     const back = spot(BACK_FOOT);
     if (off > 0) {
@@ -380,7 +430,7 @@ export class Skater {
     }
     const backToes = mix(-0.04 + turbo * 0.2, 1.4 - open, off);
     this.q.setFromAxisAngle(RIGHT, -bump(kick, 0.5, 0.95) * 0.7);
-    this.plant(legs.R, back, backToes, off > 0 ? this.q.clone() : tilt);
+    this.plant(legs.R, back, backToes, off > 0 ? this.q.clone() : tilt, 1 - free);
 
     // A gloved hand on the road, to pivot round a corner or to drag to a stop.
     const down = smooth(Math.max(slide * 1.1 - 0.1, brake), 0.2, 0.9) * (1 - tuck);
@@ -392,46 +442,64 @@ export class Skater {
       target.applyAxisAngle(FORWARD, lean).y += 0.07;
       this.reach(arms.R, target, down);
     }
+    if (free > 0 || this.grip > 0.01) {
+      this.turn.updateMatrixWorld(true);
+      const edge = (across: number, along: number) =>
+        new THREE.Vector3(across, DECK, -along).applyQuaternion(tilt).add(this.deck.position);
+      if (superman > 0) {
+        this.reach(arms.L, edge(-0.12, -0.05), superman);
+        this.reach(arms.R, edge(0.12, -0.05), superman);
+      }
+      if (airwalk > 0) this.reach(arms.L, edge(0, 0.36), airwalk);
+      this.reach(arms.R, edge(0.12, -0.04), this.grip * (1 - free));
+    }
   }
 
   /**
-   * Falls and ends up sitting on the road, facing the camera. `t` is seconds
-   * since impact, `side` the way to fall. A trip goes forwards, a collision
-   * knocks the skater back.
+   * Is thrown through the air head over heels, bounces, and ends up sitting on
+   * the road, facing the camera. `t` is seconds since impact, `side` the way
+   * to fall. A trip goes forwards, a collision knocks the skater back.
    */
   tumble(t: number, side: -1 | 1, trip: boolean) {
     if (!this.body) return;
     if (t < 0.02) {
       this.fallFrom = this.root.position.x;
+      this.fallHeight = this.root.position.y;
       // Hand any turn of the rig over to the body, and let go of the board.
-      this.fallYaw = Math.atan2(
-        Math.sin(this.turn.rotation.y + this.rig.rotation.y),
-        Math.cos(this.turn.rotation.y + this.rig.rotation.y),
-      );
+      const yaw = this.turn.rotation.y + this.yaw;
+      this.fallYaw = Math.atan2(Math.sin(yaw), Math.cos(yaw));
     }
-    const p = Math.min(1, t / 0.7);
-    const ease = 1 - (1 - p) ** 3;
-    const flail = Math.sin(p * Math.PI);
-    this.rig.rotation.set(0, 0, 0);
+    const fly = Math.min(1, t / FLIGHT);
+    const flail = Math.sin(fly * Math.PI);
+    // Sits up as they slide to a stop.
+    const ease = smooth(t, FLIGHT * 0.62, FLIGHT * 1.3);
+    const slid = 1 - (1 - Math.min(1, t / (FLIGHT * 1.5))) ** 2;
+    const over = this.q.setFromAxisAngle(this.v.set(1, 0, side * 0.35).normalize(), smooth(fly, 0, 0.96) * TAU * (trip ? -1 : 1)).clone();
+    this.somersault(over, 0);
     this.body.model.position.set(0, this.body.model.position.y, 0);
-    this.root.rotation.set(0, 0, flail * side * -0.35);
-    this.root.position.x = this.fallFrom + ease * side * (trip ? 0.25 : 1.5);
-    this.root.position.y = flail * 0.55;
-    this.root.position.z = ease * (trip ? -0.7 : 0.4);
+    this.root.rotation.set(0, 0, flail * side * -0.2);
+    const bounce = bump(t, FLIGHT, FLIGHT * 1.32) * 0.16;
+    this.root.position.set(
+      this.fallFrom + slid * side * (trip ? 0.25 : 1.5),
+      flail * (trip ? 1 : 1.55) + bounce + this.fallHeight * (1 - fly),
+      slid * (trip ? -1.5 : 0.9),
+    );
     this.turn.rotation.y = mix(this.fallYaw, -0.85 * side, ease);
 
-    // The board shoots off, flips and comes to rest on its side.
-    const away = 1 - (1 - Math.min(1, t / 1.1)) ** 2;
-    this.deck.position.set(
-      side * away * -0.35 - (this.root.position.x - this.fallFrom),
-      Math.sin(Math.min(1, t / 0.6) * Math.PI) * 0.5 + away * 0.1 - this.root.position.y,
-      away * -1.7 - this.root.position.z,
-    );
-    this.deck.rotation.set(0, away * side * 2.3, 0);
-    this.body.board.rotation.set(0, 0, away * (Math.PI * 1.5 + 0.12));
+    // The board shoots up, spinning, and clatters down on its side.
+    const thrown = Math.min(1, t / (FLIGHT * 1.35));
+    const away = 1 - (1 - thrown) ** 2;
+    this.rig.updateWorldMatrix(true, false);
+    this.deck.position.copy(this.rig.worldToLocal(
+      this.v.set(this.fallFrom - side * away * 0.5, 4 * 2 * thrown * (1 - thrown) + away * 0.1, away * -1.9),
+    ));
+    this.deck.quaternion.copy(this.rig.getWorldQuaternion(new THREE.Quaternion()).invert())
+      .multiply(this.q.setFromAxisAngle(UP, away * side * (TAU + 2.3)));
+    this.body.board.rotation.set(0, 0, away * (Math.PI * 3.5 + 0.12));
 
     // Then a dazed little shake of the head.
-    const daze = t > 0.75 ? Math.sin((t - 0.75) * 7) * Math.exp(-(t - 0.75) * 1.1) : 0;
+    const still = t - FLIGHT * 1.35;
+    const daze = still > 0 ? Math.sin(still * 7) * Math.exp(-still * 1.1) : 0;
     this.set("Pelvis", ease * -0.3);
     this.set("Spine1", mix(0.3, 0.16, ease));
     this.set("Spine2", mix(0.2, 0.2, ease));
@@ -440,11 +508,13 @@ export class Skater {
     for (const s of [1, -1] as const) {
       const leg = s === 1 ? "L" : "R";
       const bent = s === side ? 1 : 0;
-      this.set(`${leg}_Thigh`, mix(-0.5, -1.35 - bent * 0.35, ease) - flail * 0.3, 0, s * (0.08 + ease * 0.06));
-      this.set(`${leg}_Calf`, mix(0.8, 0.28 + bent * 1.05, ease));
+      // Arms and legs fly about, each in its own time.
+      const kick = flail * (1 - ease) * Math.sin(t * 13 + s * 1.7);
+      this.set(`${leg}_Thigh`, mix(-0.5, -1.35 - bent * 0.35, ease) - flail * 0.3 + kick * 0.7, 0, s * (0.08 + ease * 0.06 + flail * 0.22));
+      this.set(`${leg}_Calf`, mix(0.8, 0.28 + bent * 1.05, ease) + kick * 0.35);
       this.set(`${leg}_Foot`, ease * -0.1);
       this.set(`${leg}_Clavicle`, 0);
-      this.set(`${leg}_UpperArm`, ease * 0.72 - flail * 1.1, 0, s * (-0.5 + flail * 1.2 + ease * 0.12));
+      this.set(`${leg}_UpperArm`, ease * 0.72 - flail * 1.1 - kick * 0.8, 0, s * (-0.5 + flail * 1.4 + ease * 0.12));
       this.elbow(s, 0.2 + flail * 0.5);
       this.set(`${leg}_Hand`, -0.5 * ease);
     }
@@ -582,6 +652,10 @@ async function loadBody(person: Person): Promise<Body> {
   };
 }
 
+/** Seconds in the air after a crash. */
+const FLIGHT = 0.78;
+/** What a somersault turns about: the middle of someone crouching on the board. */
+const MIDDLE = new THREE.Vector3(0, 0.78, 0);
 const UP = new THREE.Vector3(0, 1, 0);
 const RIGHT = new THREE.Vector3(1, 0, 0);
 const FORWARD = new THREE.Vector3(0, 0, 1);

@@ -25,7 +25,10 @@ import {
   type VehicleKind,
 } from "./planner.ts";
 import { RAMP_LENGTH, RAMP_RISE, buildHazards, buildPickups, type PropKind } from "./props.ts";
-import { Skater, type Trick } from "./skater.ts";
+import { Skater } from "./skater.ts";
+import { Film, untone } from "./film.ts";
+import { Flashes, Flock, Splashes, Storm } from "./life.ts";
+import { GROUND_TRICKS, RAMP_TRICKS, type Trick } from "./tricks.ts";
 import { Particles } from "./particles.ts";
 import type { Person } from "./skaters.ts";
 import { undress } from "./scenery.ts";
@@ -89,10 +92,21 @@ interface Entry {
   /** Seconds since the turbo knocked this aside, and which way it went. */
   shoved: number;
   shoveTo: number;
+  /** How far a turbo hit has knocked it along the road. */
+  push: number;
+  /** Nose-down from braking, 0 to 1. */
+  dive: number;
 }
 
 const VIEW = 230;
 const TICK = 1 / 120;
+/** Milliseconds the graphics card may spend on one picture, which leaves some to spare at 60 a second. */
+const BUDGET = 6.5;
+/** How much quicker than usual a late trick may be done, so a press is not wasted. */
+const HURRY = 0.7;
+const COINS = 96;
+/** Vehicles nearer than this cast shadows. */
+const SHADE_NEAR = 44;
 const SKATER_HALF = 0.24;
 const COMBO_TIME = 6;
 const MAGNET_TIME = 8;
@@ -102,14 +116,22 @@ const TURBO_BOOST = 0.75;
 /** One kick against the road: how long it takes, and the speed it adds. */
 const PUSH_TIME = 0.62;
 const PUSH_GAIN = 0.14;
-const TRICK_TIME = 0.32;
-const TRICKS: [Trick, string][] = [["kickflip", "Kickflip"], ["shove-it", "360 shove-it"], ["spin", "360 spin"]];
+/** Seconds of the fall that are shown before the menu, and how soon a tap can skip them. */
+const FALL_TIME = 1.25;
+const FALL_SKIP = 0.3;
+/** Real seconds between moments of slow motion for a squeeze. */
+const BULLET_REST = 8;
+const BULLET_TIME = 0.42;
+/** What a turbo does to each vehicle: how high it is thrown, and how many times it rolls. */
+const TOSS: Record<VehicleKind, [number, number]> = {
+  car: [3, 1], taxi: [3, 1], auto: [3.8, 2], jeep: [2.7, 1], tractor: [2, 1], bus: [1.3, 0.07], truck: [1.2, 0.07], camel: [0.5, 0], scooter: [0.6, 0],
+};
 /** Seconds before a corner that turning into it starts to count. */
 const TURN_EARLY = 1;
 /** How far round the corner is too late. */
 const TURN_LATE = 0.4;
 const freshStats = (): RunStats => ({
-  distance: 0, coins: 0, squeezes: 0, tricks: 0, ramps: 0, turbos: 0, shoves: 0, turns: 0, topSpeed: 0,
+  distance: 0, coins: 0, squeezes: 0, tricks: 0, ramps: 0, turbos: 0, shoves: 0, turns: 0, flights: 0, topSpeed: 0,
 });
 
 /** One road with everything on it, loaded and ready. */
@@ -126,6 +148,7 @@ const DUST = { dry: 0xb0a48f, snow: 0xe6edf6, wet: 0x6c6a78, spark: 0xffc46a };
 
 export class Game {
   private readonly renderer: THREE.WebGLRenderer;
+  private readonly film: Film;
   private readonly scene = new THREE.Scene();
   private readonly camera = new THREE.PerspectiveCamera(60, 1, 0.1, 600);
   private readonly sun = new THREE.DirectionalLight();
@@ -144,6 +167,12 @@ export class Game {
   private readonly pickups = buildPickups();
   private readonly freeProps = new Map<PropKind, THREE.Object3D[]>();
   private readonly particles = new Particles();
+  private readonly flashes = new Flashes();
+  /** Every coin in view, drawn together. */
+  private readonly coins = new THREE.InstancedMesh(this.pickups.coin[0].geometry, this.pickups.coin[0].material, COINS);
+  private flock: Flock | null = null;
+  private storm: Storm | null = null;
+  private splashes: Splashes | null = null;
 
   private mode: Mode = "demo";
   private planner: TrafficPlanner;
@@ -161,8 +190,15 @@ export class Game {
   private airFrom = 0;
   private onRamp = 0;
   private trickTime = -1;
-  private trick = 0;
-  private tricksInAir = 0;
+  /** Seconds it will take, a little quicker than usual if there is not much air left. */
+  private trickLasts = 1;
+  /** Asked for another while still busy with one. */
+  private trickNext = false;
+  /** The trick being done, and how many have been, to pick the next. */
+  private trick: Trick = GROUND_TRICKS[0];
+  private groundTricks = 0;
+  private rampTricks = 0;
+  private tricksInAir: Trick[] = [];
   /** Speed as a share of the road's own speed. Pushing raises it. */
   private pace = 1;
   private pushTime = -1;
@@ -201,12 +237,31 @@ export class Game {
   private lastCoinAt = -9;
   private closeSide: [number, number] = [-9, -9];
   private lastSqueezeAt = -9;
+  /** Real seconds left of a slow moment, and since the last one. */
+  private bullet = 0;
+  private sinceBullet = 99;
+  /** Which side the camera swings to, and how far round it is, 0 to 1. */
+  private orbitSide: -1 | 1 = 1;
+  private orbit = 0;
+  private orbitRoom = 1;
+  /** Jolt at the start of a turbo or a crash, 0 to 1. */
+  private punch = 0;
+  private travelledBefore = 0;
 
   private frame = 0;
   private last = 0;
-  private carry = 0;
   private hudAt = 0;
-  private slowFrames = 0;
+  /** Recent gaps between pictures, and the usual one on this screen, in seconds. */
+  private readonly gaps: number[] = [];
+  private period = 1 / 60;
+  /** Pictures that came late lately, and how many to wait before judging again. */
+  private late = 0;
+  private settling = 90;
+  /** What the last cut in quality was meant to cure. Null once cuts are known not to help. */
+  /** Milliseconds a picture may take. Shrinks whenever real play turns out slower than the quick test. */
+  private budget = BUDGET;
+  /** Dots drawn for each dot of the page. Set from the size of the screen. */
+  private sharpness = 0;
   private menuView = 1;
   private baseFov = 56;
   /** Where the menu panel starts, as a share of the screen height. */
@@ -224,10 +279,10 @@ export class Game {
     private readonly events: GameEvents,
     private readonly calm: boolean,
   ) {
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: "high-performance" });
     this.renderer.shadowMap.enabled = true;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.film = new Film(this.renderer, calm);
     this.pmrem = new THREE.PMREMGenerator(this.renderer);
     this.scene.fog = this.fog;
     this.sun.target.position.set(0, 0, -20);
@@ -243,7 +298,11 @@ export class Game {
     this.rush.object.visible = false;
     this.scene.add(this.rush.object);
 
-    this.scene.add(this.particles.object);
+    this.scene.add(this.particles.object, this.flashes.object, this.coins);
+    Object.assign(this.coins, { frustumCulled: false, castShadow: true, count: 0 });
+    this.coins.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    // Checking for mistakes in shaders makes the page wait for each one.
+    this.renderer.debug.checkShaderErrors = false;
 
     this.resize();
     window.addEventListener("resize", this.resize);
@@ -277,7 +336,7 @@ export class Game {
     try {
       const [kit, sky, garage] = await Promise.all([
         loadKit(map, modelsFor(map), (share) => current() && this.events.onLoad(share * 0.98)),
-        Sky.load(map),
+        Sky.load(map, this.film.works),
         Garage.load(map),
       ]);
       if (!current()) {
@@ -303,6 +362,11 @@ export class Game {
       this.dress(world);
       this.tidy(world);
       this.showDemo();
+      this.animate(0);
+      this.aimCamera(0);
+      this.rehearseExtras();
+      this.tune();
+      this.last = 0;
       this.events.onLoad(null);
     } catch (error) {
       if (!current()) return;
@@ -339,7 +403,7 @@ export class Game {
     }
     this.scene.environment ??= world.light.texture;
     this.scene.add(stage);
-    await this.renderer.compileAsync(this.scene, this.camera);
+    await this.film.compile(this.scene, this.camera);
     const textures = new Set<THREE.Texture>();
     stage.traverse((o) => {
       if (!(o instanceof THREE.Mesh)) return;
@@ -353,7 +417,64 @@ export class Game {
       await new Promise((next) => setTimeout(next));
       since = performance.now();
     }
+    await this.rehearse(stage);
     stage.removeFromParent();
+  }
+
+  /** Draws every part of a hidden stage once, a few at a time, so the menu keeps moving. */
+  private async rehearse(stage: THREE.Group) {
+    const parts: THREE.Mesh[] = [];
+    stage.traverse((o) => { if (o instanceof THREE.Mesh) parts.push(o); });
+    const own = new Map<THREE.Object3D, boolean>();
+    stage.traverse((o) => { own.set(o, o.visible); });
+    for (let i = 0; i < parts.length; i += 14) {
+      if (this.disposed) return;
+      const some = new Set<THREE.Object3D>(parts.slice(i, i + 14));
+      const others = this.scene.children.filter((o) => o !== stage && !(o instanceof THREE.Light) && o.visible);
+      for (const o of others) o.visible = false;
+      stage.traverse((o) => { o.visible = !(o instanceof THREE.Mesh) || some.has(o); });
+      this.film.prime(this.scene, this.camera);
+      stage.visible = false;
+      for (const o of others) o.visible = true;
+      await new Promise((next) => setTimeout(next));
+    }
+    for (const [o, visible] of own) o.visible = visible;
+    stage.visible = false;
+  }
+
+  /** The same for the few things that belong to every road but are not always in view. */
+  private rehearseExtras() {
+    const hidden: THREE.Object3D[] = [];
+    this.scene.traverse((o) => {
+      if (o.visible || o === this.world?.street.root) return;
+      hidden.push(o);
+      o.visible = true;
+    });
+    this.coins.count = 1;
+    this.film.prime(this.scene, this.camera);
+    for (const o of hidden) o.visible = false;
+  }
+
+  /** Finds out how fast the graphics card draws this road, and picks a sharpness it can keep up with. */
+  private tune() {
+    if (!this.film.works || document.hidden) return;
+    this.film.quality = 2;
+    this.sharpness = 0;
+    this.resize();
+    const take = { travel: 0.3, rider: new THREE.Vector3(0, 0.85, 0), punch: 0, time: 0 };
+    for (let tries = 0; tries < 3; tries++) {
+      const cost = this.film.time(this.scene, this.camera, take);
+      if (cost <= this.budget) return;
+      if (this.sharpness <= 0.76) {
+        this.film.quality = 1;
+        return;
+      }
+      // About a third of the cost does not depend on how many dots there are.
+      const fixed = cost / 3;
+      const share = Math.max(0.35, (this.budget - fixed) / (cost - fixed));
+      this.sharpness = Math.max(0.75, this.sharpness * Math.sqrt(share));
+      this.resize();
+    }
   }
 
   /** Gives back the memory of everything the new road has no use for. */
@@ -413,6 +534,20 @@ export class Game {
     this.renderer.toneMappingExposure = map.light.exposure;
     this.lamp.intensity = map.night ? 17 : 0;
     this.fog.color.set(map.haze.color);
+    if (this.film.works) this.fog.color.copy(untone(this.fog.color, map.light.exposure));
+    this.film.look({
+      exposure: map.light.exposure,
+      floor: (map.night ? 0.75 : map.weather === "snow" ? 2.1 : 1.7) / map.light.exposure,
+      glow: map.night ? 0.16 : 0.13,
+      wet: map.weather === "rain" ? 0.85 : 0,
+    });
+    this.flock?.dispose();
+    this.flock = Flock.lives(map.id) ? new Flock(map.id) : null;
+    this.storm?.dispose();
+    this.storm = map.weather === "rain" && !this.calm ? new Storm() : null;
+    this.splashes?.dispose();
+    this.splashes = map.weather === "rain" ? new Splashes() : null;
+    for (const thing of [this.flock, this.storm, this.splashes]) if (thing) this.scene.add(thing.object);
     const { weather } = map;
     if (this.weather) {
       this.weather.object.removeFromParent();
@@ -433,8 +568,12 @@ export class Game {
     this.airFrom = 0;
     this.onRamp = 0;
     this.trickTime = -1;
-    this.trick = 0;
-    this.tricksInAir = 0;
+    this.groundTricks = this.rampTricks = 0;
+    this.tricksInAir = [];
+    this.bullet = 0;
+    this.sinceBullet = 99;
+    this.orbit = this.punch = 0;
+    this.flock?.reset();
     this.pace = 1;
     this.pushTime = -1;
     this.pushQueued = this.pushHeld = this.brakeHeld = false;
@@ -484,23 +623,45 @@ export class Game {
 
   /** Jumps from the ground. Pressed again in the air, does a trick. */
   jump() {
-    if (this.mode !== "playing") return;
+    if (this.skipFall() || this.mode !== "playing") return;
     if (!this.flip()) this.jumpQueuedAt = this.time;
   }
 
   /** Starts a trick if there is time to finish it before landing. */
   flip() {
     if (this.mode !== "playing" || this.airTime < 0) return false;
-    if (this.airLength - this.airTime < TRICK_TIME + 0.02) return false;
-    if (this.trickTime < 0) {
-      this.trickTime = 0;
-      this.sound.spin();
+    if (this.trickTime >= 0) {
+      this.trickNext = this.tricksInAir.length < 1;
+      return true;
     }
+    const high = this.soaring();
+    const next = high ? RAMP_TRICKS[this.rampTricks % RAMP_TRICKS.length] : GROUND_TRICKS[this.groundTricks % GROUND_TRICKS.length];
+    const left = this.airLength - this.airTime - 0.02;
+    if (left < next.time * HURRY) return false;
+    if (high) this.rampTricks++;
+    else this.groundTricks++;
+    this.trick = next;
+    this.trickLasts = Math.min(next.time, left);
+    this.trickTime = 0;
+    this.sound.spin();
+    return true;
+  }
+
+  /** Whether this flight is off a ramp. */
+  private soaring() {
+    return this.airTime >= 0 && this.airLength === RAMP_TIME;
+  }
+
+  /** Goes straight to the menu once the crash has been seen. */
+  private skipFall() {
+    if (this.mode !== "crashed" || this.overSent || this.time - this.crashAt < FALL_SKIP) return false;
+    this.finish();
     return true;
   }
 
   /** On a phone one tap does the useful thing: a push, or a trick in the air. */
   tap() {
+    if (this.skipFall()) return;
     if (this.airTime >= 0) this.flip();
     else this.push();
   }
@@ -511,6 +672,8 @@ export class Game {
     this.fuel = 0;
     this.turboUntil = this.time + TURBO_TIME;
     this.stats.turbos++;
+    this.punch = 1;
+    this.shake = Math.max(this.shake, 0.5);
     this.sound.turbo();
     this.events.onPop("Turbo", 0);
     return true;
@@ -564,6 +727,7 @@ export class Game {
       }
     });
     this.leave();
+    for (const thing of [this.flock, this.storm, this.splashes, this.flashes, this.film]) thing?.dispose();
     this.pmrem.dispose();
     this.renderer.dispose();
   }
@@ -576,27 +740,66 @@ export class Game {
     if (!this.world) return;
     const real = this.last ? (now - this.last) / 1000 : 0;
     this.last = now;
-    const dt = Math.min(0.05, real);
     this.easeQuality(real);
+    const dt = Math.min(0.07, this.steady(real));
 
     if (this.mode !== "paused") {
-      const slow = this.mode === "crashed" ? 0.55 : 1;
-      // Small fixed steps, so nothing fast can skip past the skater.
-      this.carry += dt * slow;
-      while (this.carry >= TICK) {
-        this.carry -= TICK;
-        this.tick(TICK);
-      }
-      this.animate(dt * slow);
+      // Small steps, so nothing fast can skip past the skater. They always add up to exactly
+      // the time that has passed: a step too many or too few each picture looks like a stutter.
+      const span = dt * this.timeScale(dt);
+      const steps = Math.ceil(span / TICK - 0.01);
+      for (let i = 0; i < steps; i++) this.tick(span / steps);
+      this.animate(span);
     }
     this.aimCamera(dt);
-    this.renderer.render(this.scene, this.camera);
+    this.film.render(this.scene, this.camera, {
+      travel: Math.max(0, this.s - this.travelledBefore),
+      rider: this.skater.root.position.clone().add(new THREE.Vector3(0, 0.85, 0)),
+      punch: this.punch,
+      time: now / 1000,
+    });
+    this.travelledBefore = this.s;
 
     if (this.mode === "playing" && now - this.hudAt > 80) {
       this.hudAt = now;
       this.sendHud();
     }
   };
+
+  /** Screens show pictures at an even beat, but the clock reads a little early or late. This is the beat. */
+  private steady(real: number) {
+    if (real > 0 && real < 0.1) {
+      this.gaps.push(real);
+      if (this.gaps.length > 40) this.gaps.shift();
+      if (this.gaps.length % 10 === 0) this.period = [...this.gaps].sort((a, b) => a - b)[Math.floor(this.gaps.length * 0.3)];
+    }
+    const beats = Math.max(1, Math.round(real / this.period));
+    return real > 0 && Math.abs(real - beats * this.period) < this.period * 0.25 ? beats * this.period : real;
+  }
+
+  /** How fast time runs. The road, the traffic and the rider all slow together, so nothing gets harder. */
+  private timeScale(dt: number) {
+    this.sinceBullet += dt;
+    this.bullet = Math.max(0, this.bullet - dt);
+    const { smoothstep } = THREE.MathUtils;
+    if (this.mode === "crashed") {
+      if (this.calm) return 0.8;
+      const t = this.time - this.crashAt;
+      return THREE.MathUtils.lerp(0.2, 0.85, smoothstep(t, 0.12, 0.5));
+    }
+    if (this.mode !== "playing" || this.calm) return 1;
+    let slow = 1;
+    if (this.soaring()) {
+      const f = this.airTime / this.airLength;
+      slow = 1 - 0.6 * smoothstep(f, 0.05, 0.16) * (1 - smoothstep(f, 0.66, 0.92));
+    }
+    return this.bullet > 0 ? Math.min(slow, 1 - 0.68 * this.slowed() ** 0.6) : slow;
+  }
+
+  /** How deep into a slow moment, 0 to 1. */
+  private slowed() {
+    return this.bullet > 0 ? Math.sin(Math.min(1, this.bullet / BULLET_TIME) * Math.PI * 0.5) : 0;
+  }
 
   private tick(dt: number) {
     this.time += dt;
@@ -619,8 +822,11 @@ export class Game {
 
       if (this.airTime >= 0) {
         // A ramp throws you the same distance at any pace, past the same traffic.
-        this.airTime += dt * (this.airLength === RAMP_TIME ? this.pace : 1);
-        this.updateTrick(dt);
+        const pace = this.soaring() ? this.pace : 1;
+        this.airTime += dt * pace;
+        this.updateTrick(dt * pace);
+        // Behind the menu, and when testing, tricks happen by themselves.
+        if ((!live || this.autopilot) && this.trickTime < 0 && this.airTime > 0.1 && this.tricksInAir.length < 2) this.stunt();
         if (this.airTime >= this.airLength) this.land();
       } else if (this.time - this.jumpQueuedAt < 0.14) {
         this.takeOff(JUMP_TIME, JUMP_HEIGHT);
@@ -637,21 +843,13 @@ export class Game {
       this.stats.topSpeed = Math.max(this.stats.topSpeed, Math.floor(speed * 3.6));
     } else {
       // Everything stops where it is, so the crash stays in view.
-      if (!this.overSent && this.time - this.crashAt > 0.85) {
-        this.overSent = true;
-        this.events.onOver({
-          score: Math.floor(this.score),
-          stats: { ...this.stats },
-          cause: this.cause,
-          map: this.map.id,
-        });
-      }
+      if (!this.overSent && this.time - this.crashAt > FALL_TIME) this.finish();
     }
 
     for (const item of this.planner.planUntil(this.s + VIEW + 10)) {
       this.entries.push({
         item, mesh: null, z: -VIEW, threatAt: -9, passed: false, honked: false, pull: 0, done: false,
-        shoved: -1, shoveTo: 1,
+        shoved: -1, shoveTo: 1, push: 0, dive: 0,
       });
     }
     for (const entry of this.entries) this.updateEntry(entry, dt, speed);
@@ -686,6 +884,11 @@ export class Game {
     // Left alone, it drifts back to the speed of the road.
     else this.pace += this.pace > 1 ? -Math.min(dt * 0.04, this.pace - 1) : Math.min(dt * 0.25, 1 - this.pace);
     this.pace = THREE.MathUtils.clamp(this.pace, PACE_MIN, PACE_MAX);
+  }
+
+  private finish() {
+    this.overSent = true;
+    this.events.onOver({ score: Math.floor(this.score), stats: { ...this.stats }, cause: this.cause, map: this.map.id });
   }
 
   // Corners ------------------------------------------------------------------
@@ -782,23 +985,35 @@ export class Game {
     this.airLength = length;
     this.airHeight = height;
     this.trickTime = -1;
-    this.tricksInAir = 0;
+    this.trickNext = false;
+    this.tricksInAir = [];
     this.jumpQueuedAt = -9;
   }
 
   private land() {
+    const high = this.soaring();
     this.airTime = -1;
     this.airFrom = 0;
     this.trickTime = -1;
     if (this.mode === "playing") this.sound.land();
-    if (this.tricksInAir > 0 && this.mode === "playing") {
-      const count = this.tricksInAir;
-      const last = TRICKS[(this.trick + TRICKS.length - 1) % TRICKS.length][1];
-      this.thrill(count > 1 ? `${count} tricks` : last, 60 * count * count);
-      this.fuel = Math.min(1, this.fuel + 0.06 * count);
+    const done = this.tricksInAir;
+    if (done.length && this.mode === "playing") {
+      const points = done.reduce((sum, trick) => sum + trick.points, 0) * done.length;
+      this.thrill(done.map(({ name }) => name).join(" + "), points);
+      this.fuel = Math.min(1, this.fuel + 0.06 * done.length);
     }
-    this.tricksInAir = 0;
+    this.tricksInAir = [];
+    // Coming down from a height, everything jumps.
+    if (high && this.mode === "playing") {
+      this.shake = Math.max(this.shake, 0.6);
+      this.burst(new THREE.Vector3(this.x, 0.05, 0.3), 26, this.dust());
+      if (!this.wetOrSoft()) this.burst(new THREE.Vector3(this.x, 0.04, 0.3), 16, DUST.spark);
+    }
     this.burst(new THREE.Vector3(this.x, 0.05, 0.2), 10, this.dust());
+  }
+
+  private wetOrSoft() {
+    return this.map.weather === "snow" || this.map.weather === "rain";
   }
 
   /** Colour of what the wheels throw up. */
@@ -809,11 +1024,29 @@ export class Game {
   private updateTrick(dt: number) {
     if (this.trickTime < 0) return;
     this.trickTime += dt;
-    if (this.trickTime < TRICK_TIME) return;
+    if (this.trickTime < this.trickLasts) return;
     this.trickTime = -1;
-    this.trick = (this.trick + 1) % TRICKS.length;
-    this.tricksInAir++;
+    this.tricksInAir.push(this.trick);
     this.stats.tricks++;
+    if (this.soaring()) this.stats.flights++;
+    if (this.trickNext) {
+      this.trickNext = false;
+      this.flip();
+    }
+  }
+
+  /** Starts a trick without being asked, if there is time. */
+  private stunt() {
+    if (this.mode === "playing") {
+      this.flip();
+      return;
+    }
+    const list = this.soaring() ? RAMP_TRICKS : GROUND_TRICKS;
+    const next = list[Math.floor(Math.random() * list.length)];
+    if (this.airLength - this.airTime < next.time + 0.02) return;
+    this.trick = next;
+    this.trickLasts = next.time;
+    this.trickTime = 0;
   }
 
   /** Follows the planner's known-safe route. */
@@ -830,7 +1063,9 @@ export class Game {
 
   private updateEntry(entry: Entry, dt: number, speed: number) {
     const { item } = entry;
-    entry.z = (this.s - item.s) * item.k;
+    // One hit on turbo is batted along ahead of the skater, so it stays in view.
+    if (entry.shoved >= 0 && entry.shoved < 0.7) entry.push += speed * item.k * dt * (1.12 - entry.shoved * 0.75);
+    entry.z = (this.s - item.s) * item.k - entry.push;
     if (entry.z < -VIEW) return;
 
     if (!entry.mesh) {
@@ -842,11 +1077,14 @@ export class Game {
     const x = item.slot < 0 ? 0 : slotX(item.slot);
     entry.mesh.position.set(x, item.y, entry.z);
 
-    if (isVehicle(item.kind)) this.updateVehicle(entry, item.kind, x, speed);
+    if (isVehicle(item.kind)) this.updateVehicle(entry, item.kind, x, dt, speed);
     else this.updateProp(entry, item.kind, x, dt);
 
     const length = isVehicle(item.kind) ? this.lengthOf(entry, item.kind) : 1;
-    if (entry.mesh && isVehicle(item.kind) && entry.z > 0.8) this.world?.garage.passed(entry.mesh);
+    if (entry.mesh && isVehicle(item.kind)) {
+      if (entry.z > 0.8) this.world?.garage.passed(entry.mesh);
+      this.world?.garage.shade(entry.mesh, entry.z > -SHADE_NEAR);
+    }
     if (entry.z - length > 10) this.remove(entry);
   }
 
@@ -855,15 +1093,24 @@ export class Game {
     return Math.min(SIZE[kind].len, (entry.mesh?.userData.long as number | undefined) ?? Infinity);
   }
 
-  private updateVehicle(entry: Entry, kind: VehicleKind, x: number, speed: number) {
+  private updateVehicle(entry: Entry, kind: VehicleKind, x: number, dt: number, speed: number) {
+    const { item } = entry;
     // Camels sway as they walk.
     if (kind === "camel" && entry.mesh) entry.mesh.position.y = Math.abs(Math.sin(clock.value * 5)) * 0.05;
     if (entry.shoved >= 0) {
-      this.slideAside(entry, x);
+      this.toss(entry, kind, x, dt);
       return;
     }
-    if (this.mode !== "playing") return;
     const { w, h } = SIZE[kind];
+    if (entry.mesh && kind !== "camel" && this.mode !== "crashed") {
+      // Springs that never quite settle, and a nose that dips as the driver brakes.
+      const wobble = clock.value * (kind === "bus" || kind === "truck" ? 7 : 11) + item.s;
+      entry.dive += ((entry.honked && !entry.passed ? 1 : 0) - entry.dive) * Math.min(1, dt * 9);
+      entry.mesh.position.y = Math.abs(Math.sin(wobble)) * 0.012;
+      entry.mesh.rotation.z = Math.sin(wobble * 0.53) * 0.007;
+      entry.mesh.rotation.x = (entry.dive * 0.11 + Math.sin(wobble * 0.8) * 0.012) / SIZE[kind].len;
+    }
+    if (this.mode !== "playing") return;
     const len = this.lengthOf(entry, kind);
     const dx = x - this.x;
     const y = this.height();
@@ -875,6 +1122,7 @@ export class Game {
     if (inTheWay && !entry.honked && eta > 0.35 && eta < 1.15) {
       entry.honked = true;
       this.sound.horn(kind);
+      if (entry.mesh && kind !== "camel") this.flashes.flash(entry.mesh, w, kind === "truck" ? 1.05 : 0.82);
     }
 
     if (inTheWay && entry.z > (this.turboPower > 0.3 ? -1.6 : -0.25) && entry.z - len < 0.25 && y < h) {
@@ -883,9 +1131,17 @@ export class Game {
         entry.shoveTo = Math.abs(dx) > 0.2 ? Math.sign(dx) : Math.random() < 0.5 ? -1 : 1;
         this.stats.shoves++;
         this.score += 25 * this.multiplier;
-        this.shake = Math.max(this.shake, 0.55);
+        this.shake = Math.max(this.shake, 0.6);
+        this.punch = Math.max(this.punch, 0.5);
+        // The first hit of a turbo is worth a good look.
+        if (this.sinceBullet > BULLET_REST && !this.calm && TOSS[kind][0] > 1) {
+          this.bullet = BULLET_TIME * 1.6;
+          this.sinceBullet = 0;
+          this.sound.slow();
+        }
         this.sound.bump();
-        this.burst(new THREE.Vector3(this.x + dx * 0.5, 0.7, -0.6), 26, DUST.spark);
+        this.burst(new THREE.Vector3(this.x + dx * 0.5, 0.7, -0.6), 34, DUST.spark, 1.6);
+        this.burst(new THREE.Vector3(this.x + dx * 0.5, 0.3, -0.4), 10, this.dust(), 1.5);
         return;
       }
       this.hit(kind, dx);
@@ -894,12 +1150,24 @@ export class Game {
 
     if (!entry.passed && entry.z > 0.3) {
       entry.passed = true;
+      if (Math.abs(dx) < w / 2 + 1.5 && y < h) {
+        // Its wind catches the rider.
+        const size = THREE.MathUtils.clamp((SIZE[kind].len - 2) / 8, 0, 1);
+        this.sound.whoosh(size);
+        this.shake = Math.max(this.shake, 0.18 + size * 0.22);
+        this.burst(new THREE.Vector3(x - Math.sign(dx) * w * 0.5, 0.15, 0.2), 3 + Math.round(size * 5), this.dust());
+      }
       if (Math.abs(dx) > w / 2 + 1.15 || y >= h || this.turboPower > 0.3) return;
       const side = dx < 0 ? 0 : 1;
       this.closeSide[side] = this.time;
       if (this.time - this.closeSide[1 - side] < 0.2 && this.time - this.lastSqueezeAt > 0.3) {
         this.lastSqueezeAt = this.time;
         this.stats.squeezes++;
+        if (this.sinceBullet > BULLET_REST && !this.calm) {
+          this.bullet = BULLET_TIME;
+          this.sinceBullet = 0;
+          this.sound.slow();
+        }
         this.thrill("Squeezed through", 100);
       } else if (this.time - entry.threatAt < 0.32) {
         this.thrill("Close one", 50);
@@ -907,16 +1175,27 @@ export class Game {
     }
   }
 
-  /** Skids a vehicle out of the way of a skater on turbo. */
-  private slideAside(entry: Entry, x: number) {
-    if (!entry.mesh) return;
-    if (this.mode !== "crashed") entry.shoved += TICK;
-    const t = Math.min(1, entry.shoved / 0.5);
-    const ease = 1 - (1 - t) ** 3;
-    entry.mesh.position.x = x + entry.shoveTo * ease * 4.6;
-    entry.mesh.position.y = Math.sin(t * Math.PI) * 0.7;
-    entry.mesh.rotation.y = entry.shoveTo * ease * 0.7;
-    entry.mesh.rotation.z = -entry.shoveTo * Math.sin(t * Math.PI) * 0.22;
+  /** Sends a vehicle hit on turbo flying off the road. */
+  private toss(entry: Entry, kind: VehicleKind, x: number, dt: number) {
+    const { mesh, shoveTo } = entry;
+    if (!mesh) return;
+    if (this.mode !== "crashed") entry.shoved += dt;
+    const [lift, rolls] = this.calm ? [0.7, 0] : TOSS[kind];
+    const t = Math.min(1, entry.shoved / (0.45 + lift * 0.12));
+    const ease = 1 - (1 - t) ** 2;
+    const roll = rolls >= 1 ? t * rolls * Math.PI * 2 : Math.sin(t * Math.PI) * Math.max(0.22, rolls * Math.PI * 2);
+    const turn = -shoveTo * roll;
+    // Rolls about its middle, not its wheels.
+    const middle = SIZE[kind].h / 2;
+    mesh.position.x = x + shoveTo * ease * (4.6 + lift * 0.7) + Math.sin(turn) * middle;
+    mesh.position.y = Math.sin(t * Math.PI) * lift + middle * (1 - Math.cos(turn));
+    mesh.rotation.set(0, shoveTo * ease * (0.7 + lift * 0.15), turn);
+    if (t < 1 || entry.dive < 0) return;
+    entry.dive = -1;
+    if (lift < 1 || this.mode !== "playing") return;
+    this.shake = Math.max(this.shake, 0.4);
+    this.burst(mesh.position, 22, this.dust(), 1.4);
+    this.burst(mesh.position, 14, DUST.spark, 1.3);
   }
 
   /** Rolls up the ramp and launches off the end. */
@@ -934,7 +1213,11 @@ export class Game {
       entry.passed = true;
       this.onRamp = RAMP_RISE;
       this.takeOff(RAMP_TIME, RAMP_HEIGHT);
+      // Swing out over the middle of the road, where there is most room.
+      this.orbitSide = Math.abs(this.x) > 0.3 ? (this.x > 0 ? -1 : 1) : Math.random() < 0.5 ? -1 : 1;
       if (this.mode !== "playing") return;
+      if (!this.calm) this.sound.slow();
+      this.burst(new THREE.Vector3(this.x, RAMP_RISE, 0.3), 14, DUST.spark);
       this.stats.ramps++;
       this.fuel = Math.min(1, this.fuel + 0.15);
       this.sound.launch();
@@ -1029,15 +1312,32 @@ export class Game {
     this.thrown = (Math.abs(dx) > 0.2 ? dx : this.x) > 0 ? -1 : 1;
     this.crashAt = this.time;
     this.mode = "crashed";
+    this.punch = 1;
+    this.orbitSide = this.roomierSide();
     this.sound.rolling(0, 0);
     this.sound.crash();
-    this.burst(at.setY(0.2), 40, this.dust());
+    this.burst(at.clone().setZ(-0.3), 70, DUST.spark, 1.9);
+    this.burst(at.setY(0.2), 40, this.dust(), 1.5);
     this.sendHud();
+  }
+
+  /** The side with more space for the camera to swing out to after a crash. */
+  private roomierSide(): -1 | 1 {
+    const crowd = (side: number) => this.entries.filter(({ item, z, mesh }) => {
+      if (!mesh || !isVehicle(item.kind)) return false;
+      const { w, len } = SIZE[item.kind];
+      return Math.abs(slotX(item.slot) - this.x - side * 2.6) < w / 2 + 1 && z > 0 && z - len < 6;
+    }).length;
+    const [left, right] = [crowd(-1), crowd(1)];
+    // With nowhere to go, it stays behind.
+    this.orbitRoom = Math.min(left, right) === 0 ? 1 : 0;
+    if (left !== right) return left < right ? -1 : 1;
+    return this.x > 0 ? -1 : 1;
   }
 
   private takeProp(kind: PropKind, world: World) {
     const thing = this.freeProps.get(kind)?.pop() ?? new THREE.Group();
-    if (!thing.children.length) {
+    if (!thing.children.length && kind !== "coin") {
       for (const { geometry, material } of world.props[kind]) {
         const mesh = new THREE.Mesh(geometry, material);
         mesh.frustumCulled = false;
@@ -1073,8 +1373,8 @@ export class Game {
 
   // Drawing ------------------------------------------------------------------
 
-  private burst(at: THREE.Vector3, count: number, color: number) {
-    this.particles.burst(at, count, color, color !== DUST.spark && Object.values(DUST).includes(color));
+  private burst(at: THREE.Vector3, count: number, color: number, power = 1) {
+    this.particles.burst(at, count, color, color !== DUST.spark && Object.values(DUST).includes(color), power);
   }
 
   private animate(dt: number) {
@@ -1096,7 +1396,16 @@ export class Game {
     this.fog.far = THREE.MathUtils.lerp(far, 115, dust);
     this.world.sky.setDust(dust);
 
+    this.stackCoins();
     this.particles.update(dt);
+    this.flashes.update(dt);
+    this.splashes?.update(dt, this.s);
+    if (this.flock?.update(dt, this.s, speed, this.time) && this.mode === "playing") this.sound.flutter();
+    if (this.storm) {
+      const glow = this.storm.update(dt, () => this.mode === "playing" && this.sound.thunder());
+      this.scene.environmentIntensity = this.map.light.sky * (1 + glow * 1.6);
+      this.world.sky.setFlash(glow);
+    }
 
     if (this.mode === "crashed") {
       this.skater.root.visible = true;
@@ -1130,8 +1439,9 @@ export class Game {
       brake: this.braking,
       air: this.airTime < 0 ? 0 : Math.min(1, y / JUMP_HEIGHT),
       flight: this.airTime < 0 ? 0 : this.airTime / this.airLength,
-      trick: this.trickTime < 0 ? null : TRICKS[this.trick][0],
-      turn: this.trickTime < 0 ? 0 : this.trickTime / TRICK_TIME,
+      trick: this.trickTime < 0 ? null : this.trick,
+      turn: this.trickTime < 0 ? 0 : Math.min(1, this.trickTime / this.trickLasts),
+      soar: this.soaring() ? THREE.MathUtils.smoothstep(this.airTime, 0.1, 0.25) * (1 - THREE.MathUtils.smoothstep(this.airTime, RAMP_TIME - 0.4, RAMP_TIME - 0.15)) : 0,
       turbo: this.turboPower,
       facing: this.facing,
     });
@@ -1139,10 +1449,25 @@ export class Game {
     this.skater.root.visible = !blinking || Math.floor(this.time * 14) % 2 === 0;
     if (this.turboPower > 0.2) {
       const heel = this.skater.heel(new THREE.Vector3());
-      this.burst(heel, 2, Math.random() < 0.5 ? 0xff8a2a : DUST.spark);
+      this.burst(heel, 4, Math.random() < 0.5 ? 0xff5a12 : 0x3f8cff, 1.2);
+    }
+    // Metal on tar, sliding round a corner.
+    if (y === 0 && Math.abs(this.slide) > 0.6 && !this.wetOrSoft() && Math.random() < dt * 70) {
+      this.burst(this.skater.heel(new THREE.Vector3()), 3, DUST.spark);
     }
 
     if (this.mode === "playing") this.sound.rolling(speed, y > 0 ? 0 : 1);
+  }
+
+  private stackCoins() {
+    let count = 0;
+    for (const { item, mesh } of this.entries) {
+      if (item.kind !== "coin" || !mesh?.visible || count >= COINS) continue;
+      mesh.updateMatrix();
+      this.coins.setMatrixAt(count++, mesh.matrix);
+    }
+    this.coins.count = count;
+    this.coins.instanceMatrix.needsUpdate = true;
   }
 
   private aimCamera(dt: number) {
@@ -1154,6 +1479,7 @@ export class Game {
     const shift = playing || (this.mode === "crashed" && !this.overSent) ? 0 : 1;
     this.menuView = this.calm ? shift : THREE.MathUtils.damp(this.menuView, shift, 6, dt);
     this.shake = this.calm ? 0 : Math.max(0, this.shake - dt * 2.2);
+    this.punch = this.calm ? 0 : Math.max(0, this.punch - dt * 1.5);
     const jolt = this.shake * this.shake * 0.35;
 
     // Right behind them, so a bus in the next lane passes beside the camera, not through it.
@@ -1169,9 +1495,12 @@ export class Game {
     // Look into corners, to see round them, and tip with the turn.
     const next = roadAt(16);
     const glance = Math.atan2(next.x, next.ahead + camera.position.z) * (narrow ? 1 : 0.75);
-    camera.lookAt(this.x * 0.62 + Math.tan(glance) * (8 + camera.position.z), (narrow ? 1.45 : 1.15) + lift * 0.7, -8);
-    if (!this.calm) camera.rotateZ(-this.slide * 0.05 - this.carve * 0.045 - this.lean * 0.012);
-    camera.fov = this.baseFov + (this.calm ? 0 : this.turboPower * (narrow ? 9 : 17));
+    const aim = new THREE.Vector3(this.x * 0.62 + Math.tan(glance) * (8 + camera.position.z), (narrow ? 1.45 : 1.15) + lift * 0.7, -8);
+    this.swing(aim, dt, narrow);
+    camera.lookAt(aim);
+    if (!this.calm) camera.rotateZ(-this.slide * 0.05 - this.carve * 0.045 - this.lean * 0.012 + this.orbit * this.orbitSide * 0.1);
+    const slowed = this.slowed();
+    camera.fov = this.baseFov + (this.calm ? 0 : this.turboPower * (narrow ? 9 : 17) + this.punch * 5 - slowed * 9);
 
     const width = this.canvas.clientWidth;
     const height = this.canvas.clientHeight;
@@ -1180,18 +1509,51 @@ export class Game {
     // widen it when there is little room, so the street still shows.
     camera.clearViewOffset();
     camera.updateMatrixWorld();
-    const feet = (1 - new THREE.Vector3(x, 0, 0.6).project(camera).y) / 2;
+    const feet = (1 - new THREE.Vector3(x, 0, 0.6 + (this.mode === "crashed" ? this.skater.root.position.z : 0)).project(camera).y) / 2;
     const wide = THREE.MathUtils.clamp(0.72 / this.menuTop, 1, narrow ? 1.7 : 1.5);
     const zoom = THREE.MathUtils.lerp(1, wide, this.menuView);
     const up = this.menuView * (feet - wide * (this.menuTop - 0.025));
     camera.setViewOffset(width, height, (width * (1 - zoom)) / 2, up * height, width * zoom, height * zoom);
   }
 
+  /** Swings the camera out to the side: round a rider in flight, or down low beside a fall. */
+  private swing(aim: THREE.Vector3, dt: number, narrow: boolean) {
+    const { smoothstep } = THREE.MathUtils;
+    const { position } = this.camera;
+    if (this.calm) return;
+    if (this.mode === "crashed") {
+      const wanted = this.overSent ? 0 : this.orbitRoom * smoothstep(this.time - this.crashAt, 0, 0.35);
+      this.orbit = THREE.MathUtils.damp(this.orbit, wanted, 5, dt);
+      const rider = this.skater.root.position;
+      const angle = this.orbitSide * 0.62;
+      const far = narrow ? 5.6 : 4.6;
+      const out = new THREE.Vector3(rider.x + Math.sin(angle) * far, 1.25, rider.z + Math.cos(angle) * far);
+      position.lerp(out, this.orbit);
+      aim.lerp(new THREE.Vector3(rider.x, 0.75 + rider.y * 0.6, rider.z), this.orbit);
+      return;
+    }
+    const f = this.soaring() && this.mode !== "demo" ? this.airTime / this.airLength : 0;
+    // Back behind them in good time to see the landing.
+    this.orbit = smoothstep(f, 0.05, 0.3) * (1 - smoothstep(f, 0.5, 0.78));
+    if (this.orbit === 0) return;
+    const middle = new THREE.Vector3(this.x, this.height() + 0.95, 0);
+    const angle = this.orbitSide * this.orbit * 0.85;
+    const far = narrow ? 4.6 : 3.5;
+    const out = new THREE.Vector3(middle.x + Math.sin(angle) * far, middle.y + 0.35, middle.z + Math.cos(angle) * far);
+    position.lerp(out, this.orbit);
+    // Always over the roof of a bus.
+    position.y = Math.max(position.y, 3.8 * Math.min(1, this.orbit * 3));
+    aim.lerp(middle, this.orbit);
+  }
+
   private resize = () => {
     const width = this.canvas.clientWidth;
     const height = this.canvas.clientHeight;
     if (!width || !height) return;
+    this.sharpness ||= Math.min(window.devicePixelRatio, 2, Math.max(0.75, Math.sqrt(0.95e6 / (width * height))));
+    this.renderer.setPixelRatio(this.sharpness);
     this.renderer.setSize(width, height, false);
+    this.film.resize();
     this.camera.aspect = width / height;
     // Keep the whole road in view on tall, narrow screens.
     const wide = THREE.MathUtils.degToRad(54);
@@ -1201,19 +1563,19 @@ export class Game {
     this.camera.updateProjectionMatrix();
   };
 
-  /** Lowers resolution, then shadows, on devices that cannot keep up. */
+  /** Lowers quality in a few big steps when pictures come late. A smooth game matters more than a sharp one. */
   private easeQuality(real: number) {
-    if (real > 0.5) return;
-    this.slowFrames = Math.max(0, this.slowFrames + (real > 0.024 ? 1 : -1));
-    if (this.slowFrames < 70) return;
-    this.slowFrames = 0;
-    const ratio = this.renderer.getPixelRatio();
-    if (ratio > 1) {
-      this.renderer.setPixelRatio(Math.max(1, ratio - 0.5));
+    if (real > 0.4 || real === 0) return;
+    this.late += ((real > this.period * 1.5 ? 1 : 0) - this.late) / 60;
+    if (--this.settling > 0 || this.late < 0.2) return;
+    if (this.sharpness > 0.76) {
+      this.sharpness = Math.max(0.75, this.sharpness * 0.85);
       this.resize();
-    } else {
-      this.sun.castShadow = false;
-    }
+    } else if (this.film.quality > 0) {
+      this.film.quality--;
+    } else return;
+    this.settling = 150;
+    this.budget *= 0.85;
   }
 
   private sendHud() {
