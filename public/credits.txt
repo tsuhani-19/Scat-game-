@@ -127,8 +127,8 @@ Sounds
   Skateboard Jump.wav by tjandrasounds (freesound.org, sound 196705)
   car horn 1 - 9.4.11.wav by toiletrolltube (freesound.org, sound 179860)
   Thump; close.wav by TylerAM (freesound.org, sound 389665)
-  Song during jumps: "Paree Hoon Main" by Suneeta Rao. It is not part of the game. It is played from the video on her
-  own YouTube channel, https://www.youtube.com/watch?v=EmoEPIPe1sY
+  "Pagal Udaan" (jumps) and "Garam Tyre" (drifts) were written for this game, and are made by tools/music/make.py. No other
+  recording or melody is in them.
 
 Lettering
   Gajraj One by Saurabh Sharma, Khand by Indian Type Foundry and Shrikhand by
@@ -136,6 +136,8 @@ Lettering
   https://openfontlicense.org
 
 Stickers
+  The cow was drawn for this game.
+
   Fluent Emoji by Microsoft, with a white edge added.
   https://github.com/microsoft/fluentui-emoji
 

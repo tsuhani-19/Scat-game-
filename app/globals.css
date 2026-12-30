@@ -222,6 +222,131 @@ button {
   }
 }
 
+/* The cow ------------------------------------------------------------------- */
+
+.gang {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.pal {
+  position: absolute;
+  right: 2vw;
+  bottom: -2%;
+  width: clamp(6.5rem, min(15vw, 28vh), 15rem);
+  aspect-ratio: 1;
+  pointer-events: auto;
+  cursor: pointer;
+  animation: drop-in 0.5s 0.6s var(--press) both;
+}
+
+.pal img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  rotate: -4deg;
+  filter: drop-shadow(0 6px 5px rgb(21 18 43 / 0.35));
+  animation:
+    boing 0.5s,
+    sway 2.6s 0.5s ease-in-out infinite alternate;
+}
+
+.pal p {
+  position: absolute;
+  z-index: 1;
+  right: 0;
+  bottom: 96%;
+  width: max-content;
+  max-width: 11rem;
+  margin: 0;
+  padding: 0.35rem 0.7rem 0.25rem;
+  border: 3px solid var(--ink);
+  border-radius: 0.6rem;
+  background: #fff;
+  color: var(--ink);
+  font-size: 1.1rem;
+  font-weight: 700;
+  line-height: 1.05;
+  text-align: center;
+  text-wrap: balance;
+  animation: speak 5s both;
+}
+
+/* The tail of the bubble. */
+.pal p::after {
+  content: "";
+  position: absolute;
+  top: 100%;
+  left: calc(50% - 0.45rem);
+  width: 0.9rem;
+  height: 0.6rem;
+  background: var(--ink);
+  clip-path: polygon(0 0, 100% 0, 50% 100%);
+}
+
+@keyframes drop-in {
+  from {
+    transform: translateY(-3rem) scale(0) rotate(-40deg);
+    opacity: 0;
+  }
+}
+
+@keyframes sway {
+  from {
+    transform: rotate(-3deg);
+  }
+  to {
+    transform: translateY(-5px) rotate(3deg);
+  }
+}
+
+@keyframes boing {
+  30% {
+    transform: translateY(-1.4rem) scale(0.94, 1.1);
+  }
+  65% {
+    transform: scale(1.12, 0.88);
+  }
+}
+
+@keyframes speak {
+  0%,
+  100% {
+    transform: scale(0);
+    opacity: 0;
+  }
+  7%,
+  93% {
+    transform: none;
+    opacity: 1;
+  }
+}
+
+/* Upright screens: beside the skater, clear of the title. */
+@media (max-aspect-ratio: 1/1) {
+  .pal {
+    top: 19vh;
+    right: auto;
+    bottom: auto;
+    left: 2vw;
+    width: min(24vw, 12vh);
+  }
+  .pal p {
+    right: auto;
+    left: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pal,
+  .pal img,
+  .pal p {
+    animation: none;
+  }
+}
+
 /* One big painted board, leaning. Its right edge carries the border painted on every truck. */
 .paint {
   position: absolute;
@@ -318,7 +443,7 @@ button {
 }
 
 .title {
-  font: 400 clamp(3.4rem, min(8.7vw, 18vh), 9.5rem) / 0.9 var(--font-sign), sans-serif;
+  font: 400 clamp(3.4rem, min(7.9vw, 15.5vh), 9.5rem) / 0.9 var(--font-sign), sans-serif;
   text-transform: uppercase;
   white-space: nowrap;
   color: var(--cream);
@@ -1642,47 +1767,6 @@ input:focus-visible + .photo {
 }
 
 /* A die-cut sticker, slapped on beside the skater. */
-/* YouTube wants its video seen, uncovered, and at least 200px each way. */
-.flight-video {
-  position: absolute;
-  top: max(12.2rem, calc(env(safe-area-inset-top) + 11.2rem));
-  left: max(1.4rem, env(safe-area-inset-left));
-  width: 272px;
-  height: 200px;
-  border: 4px solid var(--ink);
-  border-radius: 0.6rem;
-  overflow: hidden;
-  background: var(--ink);
-  rotate: -2deg;
-  visibility: hidden;
-  pointer-events: none;
-  box-sizing: content-box;
-}
-
-.flight-video[data-shown] {
-  visibility: visible;
-  animation: slide-up 0.18s var(--press);
-}
-
-.flight-video.over {
-  z-index: 5;
-  top: auto;
-  bottom: 1rem;
-  rotate: none;
-}
-
-.flight-video.over[data-shown] {
-  pointer-events: auto;
-}
-
-.flight-video > div,
-.flight-video iframe {
-  display: block;
-  width: 100%;
-  height: 100%;
-  border: 0;
-}
-
 .meme {
   position: absolute;
   top: 27%;

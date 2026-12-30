@@ -1,7 +1,7 @@
 /*
  * The music and sounds players bring themselves. They come from their own device
- * and are only ever played there: nothing is uploaded, and the game ships with
- * no songs, because songs belong to somebody.
+ * and are only ever played there: nothing is uploaded. The game ships only
+ * with tunes of its own, because songs belong to somebody.
  */
 
 /** When a sound of the player's own can play. */

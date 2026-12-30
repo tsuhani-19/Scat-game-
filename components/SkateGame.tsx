@@ -3,7 +3,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { CoinBoard } from "@/components/CoinBoard";
 import { Coffee } from "@/components/Coffee";
-import { FlightVideo } from "@/components/FlightVideo";
 import { GoalsSheet } from "@/components/GoalsSheet";
 import { GoButton } from "@/components/GoButton";
 import { HelpSheet } from "@/components/HelpSheet";
@@ -16,7 +15,7 @@ import { RoadPicker } from "@/components/RoadPicker";
 import { RoomAct, RoomLead } from "@/components/RoomPanel";
 import { SkaterPicker } from "@/components/SkaterPicker";
 import { load, save } from "@/components/storage";
-import { useFlightVideo } from "@/components/useFlightVideo";
+import { useHouseSongs } from "@/components/useHouseSongs";
 import { useOwnSound } from "@/components/useOwnSound";
 import { usePlayer } from "@/components/usePlayer";
 import { useRaceRoom } from "@/components/useRaceRoom";
@@ -120,12 +119,7 @@ export function SkateGame() {
   const flying = useOwnSound("fly", gameRef, awake);
   const turning = useOwnSound("turn", gameRef, awake);
   const crashing = useOwnSound("crash", gameRef, awake);
-  const video = useFlightVideo(gameRef, muted);
-  const { prepare, onFlight } = video;
-  const flight = useRef(onFlight);
-  useEffect(() => {
-    flight.current = onFlight;
-  }, [onFlight]);
+  const house = useHouseSongs(gameRef, awake);
   const raceEnd = useRef<(time: number, metres: number) => void>(() => {});
   const bank = useRef<(coins: number) => void>(() => {});
 
@@ -189,7 +183,6 @@ export function SkateGame() {
             setTrouble(false);
           },
           onTrouble: () => setTrouble(true),
-          onFlight: (step) => flight.current(step),
           onRaceEnd: (time, metres, coins) => {
             setPop(null);
             bank.current(coins);
@@ -441,14 +434,6 @@ export function SkateGame() {
   const covered = !(playing || under === "paused" || under === "over" || under === "aside");
   useEffect(() => gameRef.current?.cover(covered), [covered, awake]);
 
-  // The song's video is fetched while the player chooses a road, and tried out as the run begins.
-  const ownSong = flying.song !== null;
-  useEffect(() => {
-    if (ownSong) return;
-    if (screen === "setup" || screen === "room" || screen === "song") prepare();
-    else if (screen === "playing") prepare(true);
-  }, [screen, ownSong, prepare]);
-
   const memeSwitch = (
     <button type="button" role="switch" aria-checked={memes} className="switch" onClick={toggleMemes}>
       Stickers
@@ -482,7 +467,7 @@ export function SkateGame() {
       )}
 
       {under === "start" && (
-        <Poster map={map} person={person}>
+        <Poster map={map} person={person} cow={memes}>
           <div className="home" inert={sheet}>
             <nav className="bar">
               <button type="button" onClick={() => visit("goals", "start")}>
@@ -688,10 +673,9 @@ export function SkateGame() {
       {screen === "goals" && <GoalsSheet done={goalsDone} onClose={close} />}
       {screen === "help" && <HelpSheet onClose={close} />}
       {screen === "board" && <CoinBoard board={board} player={player} onBack={close} />}
-      {screen === "song" && <OwnSoundPanel sounds={{ fly: flying, turn: turning, crash: crashing }} muted={muted} video={video} onBack={close} />}
-      <FlightVideo box={video.box} shown={video.shown} over={screen === "song"} />
+      {screen === "song" && <OwnSoundPanel sounds={{ fly: flying, turn: turning, crash: crashing }} muted={muted} house={house} onBack={close} />}
 
-      {meme && (playing || screen === "over" || screen === "room") && <MemeSticker key={meme.id} meme={meme} right={video.shown} />}
+      {meme && (playing || screen === "over" || screen === "room") && <MemeSticker key={meme.id} meme={meme} />}
 
       {!playing && under !== "unsupported" && under !== "offline" && (
         <div className="tools corner">

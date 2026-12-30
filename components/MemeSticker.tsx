@@ -13,13 +13,9 @@ export interface Slapped {
 export const stickerFile = (sticker: Sticker | "magnet") => `${BASE}/stickers/${sticker}.webp`;
 
 /** A sticker over the road. They take turns on the left and the right, out of the skater's way. */
-export function MemeSticker({ meme: { id, sticker, text, big }, right }: {
-  meme: Slapped;
-  /** Something else is on the left. */
-  right: boolean;
-}) {
+export function MemeSticker({ meme: { id, sticker, text, big } }: { meme: Slapped }) {
   return (
-    <div className={big ? "meme big" : id % 2 && !right ? "meme" : "meme right"} role="status">
+    <div className={big ? "meme big" : id % 2 ? "meme" : "meme right"} role="status">
       {/* Already small, and shown for two seconds, so there is nothing for next/image to improve. */}
       {/* eslint-disable-next-line @next/next/no-img-element */}
       <img src={stickerFile(sticker)} alt="" width={256} height={256} />

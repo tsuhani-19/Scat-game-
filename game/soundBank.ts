@@ -47,4 +47,14 @@ export const AIR = {
   sheher: 11.6,
 } as const;
 
+/**
+ * The game's own tunes, made by tools/music/make.py. `length` is seconds before one repeats, and
+ * `starts` are the places it may begin, taken in turn. Both begin where a phrase does.
+ */
+export const HOUSE = {
+  fly: { file: "song_fly", title: "Pagal Udaan", length: 12.632, starts: [0, 6.316] },
+  turn: { file: "song_turn", title: "Garam Tyre", length: 13.333, starts: [0, 6.667] },
+} as const;
+export type HouseSlot = keyof typeof HOUSE;
+
 export type Fx = keyof typeof FX;

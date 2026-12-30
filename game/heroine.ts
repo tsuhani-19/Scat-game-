@@ -24,7 +24,7 @@ const LIGHT: Record<MapId, { sun: string; power: number; sky: number; rim: strin
 export class Heroine {
   private readonly renderer: THREE.WebGLRenderer;
   private readonly scene = new THREE.Scene();
-  private readonly camera = new THREE.PerspectiveCamera(24, 1, 0.1, 30);
+  private readonly camera = new THREE.PerspectiveCamera(28, 1, 0.1, 30);
   private readonly skater = new Skater("close");
   private readonly sun = new THREE.DirectionalLight();
   private readonly rim = new THREE.DirectionalLight();
@@ -35,7 +35,7 @@ export class Heroine {
   private last = 0;
   private frame = 0;
   private turn = 0;
-  private readonly yaw = -2.35;
+  private readonly yaw = -2.1;
 
   /** `calm` is for people who ask for less movement. */
   constructor(private readonly canvas: HTMLCanvasElement, private readonly calm: boolean) {
@@ -95,6 +95,8 @@ export class Heroine {
     this.clock += dt;
     const t = this.clock;
     const hang = Math.sin(t * 1.1);
+    // The board is held level against whatever way the rider is turned, so they ride first and are turned after.
+    this.skater.root.rotation.y = 0;
     this.skater.ride(dt, {
       lateral: hang * 0.12, carve: 0, slide: 0, push: 0, brake: 0, air: 0.78 + Math.sin(t * 0.9 + 1) * 0.08, flight: 0.45,
       trick: null, turn: 0, soar: 1, turbo: 0, wind: 0.62 + Math.sin(t * 0.7) * 0.16, facing: 0,
@@ -118,9 +120,10 @@ export class Heroine {
     }
     this.camera.aspect = w / Math.max(1, h);
     // Everything fits, whichever way round the space is.
-    const away = 3.95 / Math.min(1, this.camera.aspect * 1.02);
-    this.camera.position.set(0, 0.62, away);
-    this.camera.lookAt(0, 0.68, 0);
+    const away = 3.35 / Math.min(1, this.camera.aspect * 1.02);
+    // From below, so the picture under the board shows.
+    this.camera.position.set(0.06, -0.7, away);
+    this.camera.lookAt(0.06, 0.66, 0);
     this.camera.updateProjectionMatrix();
   }
 

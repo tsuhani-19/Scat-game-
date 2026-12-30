@@ -115,6 +115,9 @@ const bump = (p: number, from: number, to: number) =>
 const FRONT_FOOT = 0.27;
 const BACK_FOOT = -0.27;
 
+/** How far the board swings round in a full drift, in radians. */
+export const SWING = 1.12;
+
 export class Skater {
   readonly root = new THREE.Group();
   /** Turns the board and the rider together. */
@@ -337,7 +340,7 @@ export class Skater {
     const weave = Math.sin(this.clock * 1.5) * (1 - off) * (1 - tuck) * (1 - slide) * (1 - turbo) * (1 - brake) * (1 - Math.abs(carve));
     // The whole rider leans into bends, right over in a corner.
     const lean = THREE.MathUtils.clamp(steer * 0.24 + carve * 0.36 * (1 - slide) + m.slide * 0.5 + weave * 0.06, -0.62, 0.62);
-    const heading = -steer * 0.3 - carve * 0.14 * (1 - slide) - m.slide * 0.8 + weave * 0.16;
+    const heading = -steer * 0.3 - carve * 0.14 * (1 - slide) - m.slide * (SWING + Math.sin(this.clock * 11) * 0.07) + weave * 0.16;
     this.root.rotation.z = -lean * (1 - tuck * 0.5);
     const { trick } = m;
     const through = trick ? smooth(m.turn, 0, 1) * TAU : 0;

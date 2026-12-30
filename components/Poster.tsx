@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { Cow } from "@/components/Cow";
 import { LiveSkater } from "@/components/LiveSkater";
 import { BASE } from "@/game/base";
 import type { GameMap } from "@/game/maps";
@@ -10,11 +11,13 @@ const file = (name: string) => `${BASE}/poster/${name}.webp`;
  * The picture behind the menus: a real street from the game, whoever is skating
  * flying out of it in 3D, and a painted truck panel for the words.
  */
-export function Poster({ map, person, quiet = false, children }: {
+export function Poster({ map, person, quiet = false, cow = false, children }: {
   map: GameMap;
   person: Person;
   /** Only the paint, for screens with a lot on them. */
   quiet?: boolean;
+  /** With the cow in the corner. */
+  cow?: boolean;
   children: React.ReactNode;
 }) {
   const ref = useRef<HTMLElement>(null);
@@ -56,6 +59,7 @@ export function Poster({ map, person, quiet = false, children }: {
       )}
       {/* eslint-enable @next/next/no-img-element */}
       <div className="front">{children}</div>
+      {cow && !quiet && <Cow />}
     </section>
   );
 }

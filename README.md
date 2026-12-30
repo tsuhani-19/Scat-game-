@@ -43,7 +43,7 @@ that serves it from the top of a domain, such as Vercel, no settings are needed.
 - Vehicles fill the three lanes. The gaps between lanes stay open, except for scooters.
 - Pass between two vehicles for "Squeezed through", or dodge at the last moment for "Close one". Each one raises your points multiplier, up to ×5.
 - Jump potholes and speed breakers. Cones and red-and-white stakes mark them.
-- Coins, close calls, clean turns, tricks and ramps fill the turbo, and a lightning bolt fills it at once. Turbo adds another
+- Coins, close calls, drifts, tricks and ramps fill the turbo, and a lightning bolt fills it at once. Turbo adds another
   75% and sends traffic flying.
 - Ramps throw you over the traffic in slow motion. There is time for two big tricks, such as a backflip and a superman, and
   two in one flight are worth double. Kickflips, shove-its and spins fit in an ordinary jump.
@@ -51,11 +51,11 @@ that serves it from the top of a domain, such as Vercel, no settings are needed.
 - There are 22 goals, done one at a time.
 - A helmet saves you from one crash. A magnet pulls in coins.
 - **Let’s skate** leads to the skaters and the roads. Pick one of each there, and rename any of the four skaters. The name shows in races and on the leaderboard.
-- Every jump plays "Paree hoon main" from Suneeta Rao's own YouTube video, which shows in the corner while she sings. Jumps are
-  silent without an internet connection.
+- Every jump plays "Pagal Udaan", and every drift plays "Garam Tyre". Both tunes were written for this game. **Your sounds** switches them off.
+- Steer into a corner in time and you drift round it, with smoke and tyre marks.
 - Stickers and funny lines pop up when you go flat out, take a corner, fly, or squeeze past a bus. Pause the game to switch them off.
 - **Your sounds** plays your own music or meme sounds when you jump, turn a corner or crash. Choose a file and the moment it
-  starts from. It is kept on your device and never uploaded, and the game itself ships with no songs.
+  starts from. It is kept on your device and never uploaded, and it takes the place of the game's tune.
 - **Coin leaderboard** ranks the most coins in one run, on any road. It is kept on each device, with a place for each skater.
   Friends' records are added when you meet in a room, because there is no server to keep one list for the whole world.
 
@@ -114,10 +114,12 @@ To add one, describe it in `game/maps.ts`, build its scenery in `game/street.ts`
 - `game/vehicles.ts`, `street.ts`, `props.ts`: vehicles, scenery and things on the road. `game/scenery.ts` repeats scenery
   along the road, and `game/sky.ts` hangs the photographed skies.
 - `game/audio.ts`: plays the recordings in `public/sounds`. `game/soundBank.ts` lists where each one starts.
-  Everything in it is a real recording from the road.
+  Everything in those is a real recording from the road, except the two tunes.
+- `components/Cow.tsx`: the cow on the first screen. `tools/cow/make.mjs` draws her. She was made up for this game.
 - `game/memes.ts`: the jokes, each with its sticker from `public/stickers`. Add only words that are yours or free to share.
-- `game/flightSong.ts`: which part of the song's video plays. `components/useFlightVideo.ts` runs the YouTube player. The song
-  belongs to somebody, so it may only come from there: YouTube asks for the video to be seen, uncovered, at 200 pixels or more.
+- `tools/music/make.py`: writes the two tunes, note by note, to `public/sounds`. Run it again after changing a note. Never swap in a film
+  song or a rip from a video: those belong to somebody.
+- `game/marks.ts`: the lines a drift leaves on the road.
 - `components/SkateGame.tsx`: which screen is showing, the score display and the controls. `components/Poster.tsx` is the painted
   poster behind the menus, and `components/Panels.tsx` has the paper sheets and the card beside the road.
 - `public/poster/`: photographs taken inside the game. `<road>.webp` is the street, `<road>-<skater>.webp` the skater cut out in

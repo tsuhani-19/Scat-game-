@@ -1,7 +1,7 @@
 import { BASE } from "./base.ts";
 import { HEARD, type Clip, type Slot } from "./ownSound.ts";
 import type { VehicleKind } from "./planner.ts";
-import { AIR, FX, PIP, type Fx } from "./soundBank.ts";
+import { AIR, FX, HOUSE, PIP, type Fx, type HouseSlot } from "./soundBank.ts";
 
 /** How loud the road is. */
 const LOUDNESS = 1.1;
@@ -74,7 +74,12 @@ function line(buffer: AudioBuffer): Bank {
   return { buffer, shift: 0 };
 }
 
-/** The sounds of the road, and the song of a jump. All of it is recorded on real streets, and quiet until its file has arrived. */
+/** How loud the game's own tunes are. */
+const HOUSE_GAIN = 0.8;
+/** How quiet the road goes under a song: in the air, and in a drift, where the tyres should still be heard. */
+const DUCKED: Record<Slot, number> = { fly: 0.12, turn: 0.55, crash: 1 };
+
+/** The sounds of the road, recorded on real streets, and the songs. Each is quiet until its file has arrived. */
 export class Sound {
   private ctx: AudioContext | null = null;
   /** Everything passes through here on its way out, so it can be muted. */
@@ -89,6 +94,11 @@ export class Sound {
   private roadAir: { road: keyof typeof AIR; buffer: AudioBuffer } | null = null;
   /** Songs the player picked. */
   private readonly songs: Partial<Record<Slot, { buffer: AudioBuffer; gain: number }>> = {};
+  /** The game's own tunes, for when the player has not picked one. */
+  private readonly house: Partial<Record<Slot, AudioBuffer>> = {};
+  private readonly houseOn: Record<HouseSlot, boolean> = { fly: true, turn: true };
+  /** How often each has played, to begin somewhere else next time. */
+  private readonly houseTurn: Record<HouseSlot, number> = { fly: 0, turn: 0 };
   /** The song that is playing. */
   private song: { source: AudioBufferSourceNode; gain: GainNode; level: number; slot: Slot; until: number } | null = null;
 
@@ -97,6 +107,11 @@ export class Sound {
       this.fx = line(buffer);
       this.startRolling();
     }, this.shrug);
+    for (const slot of ["fly", "turn"] as const) {
+      download(HOUSE[slot].file).then((buffer) => {
+        this.house[slot] = buffer;
+      }, this.shrug);
+    }
     if (typeof document !== "undefined") document.addEventListener("visibilitychange", this.onVisibility);
   }
 
@@ -218,7 +233,7 @@ export class Sound {
     if (this.fx) this.cut(this.fx, FX[name], options);
   }
 
-  // Songs of the player's own -----------------------------------------------
+  // Songs --------------------------------------------------------------------
 
   setSong(slot: Slot, clip: Clip | null) {
     this.endSong();
@@ -229,32 +244,61 @@ export class Sound {
     this.songs[slot] = { buffer, gain: clip.gain * 0.75 };
   }
 
-  /** Starts the player's own song. Returns false if they have not picked one. */
+  /** Whether the player has picked a song of their own for this. */
+  hasOwn(slot: Slot) {
+    return this.songs[slot] !== undefined;
+  }
+
+  /** Turns one of the game's own tunes on or off. */
+  setHouse(slot: HouseSlot, on: boolean) {
+    this.houseOn[slot] = on;
+    if (!on && !this.hasOwn(slot) && this.song?.slot === slot) {
+      this.endSong();
+      this.duck(null);
+    }
+  }
+
+  /** The player's own song, or else the game's. */
+  private pick(slot: Slot) {
+    const own = this.songs[slot];
+    if (own) return { ...own, start: 0, loop: null };
+    if (slot === "crash" || !this.houseOn[slot]) return null;
+    const buffer = this.house[slot];
+    if (!buffer) return null;
+    const { starts, length } = HOUSE[slot];
+    return { buffer, gain: HOUSE_GAIN, start: starts[this.houseTurn[slot]++ % starts.length], loop: length };
+  }
+
+  /** Starts the song for this moment, and quietens the road under it. Returns false if there is none. */
   sing(slot: Slot) {
-    const picked = this.songs[slot];
-    if (!picked || !this.ctx || !this.out) return false;
+    if (!this.ctx || !this.out) return false;
+    const picked = this.pick(slot);
+    if (!picked) return false;
     this.endSong();
     const source = this.ctx.createBufferSource();
     source.buffer = picked.buffer;
+    if (picked.loop) {
+      // A little in, because browsers disagree about how a file begins.
+      source.loop = true;
+      source.loopStart = 0.2;
+      source.loopEnd = 0.2 + picked.loop;
+    }
     const gain = this.ctx.createGain();
     const t = this.ctx.currentTime;
     gain.gain.setValueAtTime(0, t);
     gain.gain.linearRampToValueAtTime(picked.gain, t + 0.06);
     source.connect(gain).connect(this.out);
-    source.start();
+    source.start(0, picked.start);
+    this.duck(slot);
     const song = { source, gain, level: picked.gain, slot, until: t + HEARD[slot] };
     source.onended = () => {
       gain.disconnect();
       if (this.song !== song) return;
       this.song = null;
-      this.duck(false);
+      this.duck(null);
     };
     this.song = song;
     return true;
-  }
-
-  get singing() {
-    return this.song !== null;
   }
 
   /** The song finishes its line, then fades. */
@@ -275,12 +319,13 @@ export class Sound {
     gain.gain.setTargetAtTime(this.song.level, t, 0.05);
     source.stop(t + 60);
     this.song.until = Math.max(this.song.until, t + 1);
+    this.duck(slot);
     return true;
   }
 
-  /** The road goes quiet under a song. */
-  duck(on: boolean) {
-    if (this.ctx && this.mix) this.mix.gain.setTargetAtTime(on ? LOUDNESS * 0.12 : LOUDNESS, this.ctx.currentTime, on ? 0.05 : 0.35);
+  /** The road goes quiet under a song, and comes back for null. */
+  duck(under: Slot | null) {
+    if (this.ctx && this.mix) this.mix.gain.setTargetAtTime(LOUDNESS * (under ? DUCKED[under] : 1), this.ctx.currentTime, under ? 0.05 : 0.35);
   }
 
   /** Stops the song at once. */
@@ -315,8 +360,8 @@ export class Sound {
     this.hit(any(["land1", "land2"]), { rate: about(1) });
   }
   /** Wheels sliding sideways. */
-  skid() {
-    this.hit("slide", { rate: about(1), volume: 1.2 });
+  skid(volume = 1.2) {
+    this.hit("slide", { rate: about(1), volume });
   }
   thunder() {
     this.hit(any(["thunder1", "thunder2"]), { rate: about(1) });

@@ -29,15 +29,17 @@ import { RAMP_LENGTH, RAMP_RISE, buildHazards, buildPickups, type PropKind } fro
 import { Chooser, type Moment, type Sticker } from "./memes.ts";
 import type { Move } from "./race.ts";
 import { ALL_TRICKS, Rival, finishLine } from "./rival.ts";
-import { Skater } from "./skater.ts";
+import { SWING, Skater } from "./skater.ts";
 import { Film, untone } from "./film.ts";
 import type { Clip, Slot } from "./ownSound.ts";
 import { Drift, Kites, Flashes, Flock, Splashes, Storm } from "./life.ts";
 import { GROUND_TRICKS, RAMP_TRICKS, type Trick } from "./tricks.ts";
 import { Particles } from "./particles.ts";
 import type { Person } from "./skaters.ts";
+import { Marks } from "./marks.ts";
 import { undress } from "./scenery.ts";
 import { Sky } from "./sky.ts";
+import type { HouseSlot } from "./soundBank.ts";
 import { EDGE, Street, loadKit } from "./street.ts";
 import { Garage, modelsFor } from "./vehicles.ts";
 import { Weather } from "./weather.ts";
@@ -96,8 +98,6 @@ export interface Result {
 export interface GameEvents {
   onHud(hud: Hud): void;
   onPop(text: string, points: number): void;
-  /** A jump begins, ends or is cut short. The page plays the song for it, and says whether it could. */
-  onFlight(step: "up" | "down" | "stop"): boolean;
   /** Something funny happened. `big` ones are for crashes. */
   onMeme(sticker: Sticker, text: string, big: boolean): void;
   onOver(result: Result): void;
@@ -168,6 +168,10 @@ const TOSS: Record<VehicleKind, [number, number]> = {
 const TURN_EARLY = 1;
 /** How far round the corner is too late. */
 const TURN_LATE = 0.4;
+/** Seconds between squeals in a long drift. */
+const SQUEAL = 0.75;
+/** How far each pair of wheels is from the middle of the board. */
+const TRUCK = 0.27;
 const freshStats = (): RunStats => ({
   distance: 0, coins: 0, squeezes: 0, tricks: 0, ramps: 0, turbos: 0, shoves: 0, turns: 0, flights: 0, topSpeed: 0,
 });
@@ -183,7 +187,7 @@ interface World {
 }
 
 const NO_SUN = new THREE.Color(0);
-const DUST = { dry: 0xb0a48f, snow: 0xe6edf6, wet: 0x6c6a78, spark: 0xffc46a, smoke: 0x4d4944, sand: 0xc79f6e, spray: 0x9aa2b6 };
+const DUST = { dry: 0xb0a48f, snow: 0xe6edf6, wet: 0x6c6a78, spark: 0xffc46a, smoke: 0x4d4944, sand: 0xc79f6e, spray: 0x9aa2b6, tyre: 0xd6d1c8 };
 
 export class Game {
   private readonly renderer: THREE.WebGLRenderer;
@@ -215,6 +219,7 @@ export class Game {
   private readonly pickups = buildPickups();
   private readonly freeProps = new Map<PropKind, THREE.Object3D[]>();
   private readonly particles = new Particles();
+  private readonly marks = new Marks();
   private readonly flashes = new Flashes();
   /** Every coin in view, drawn together. */
   private readonly coins = new THREE.InstancedMesh(this.pickups.coin[0].geometry, this.pickups.coin[0].material, COINS);
@@ -264,6 +269,8 @@ export class Game {
   /** Corners still in view behind. */
   private passed: Corner[] = [];
   private slide = 0;
+  /** When the wheels last squealed in this drift, or null if they grip. */
+  private squealAt: number | null = null;
   /** How far a corner has dragged the skater outwards. */
   private drift = 0;
   private fuel = 0;
@@ -353,7 +360,7 @@ export class Game {
     this.rush.object.visible = false;
     this.scene.add(this.rush.object);
 
-    this.scene.add(this.particles.object, this.flashes.object, this.coins);
+    this.scene.add(this.marks.object, this.particles.object, this.flashes.object, this.coins);
     Object.assign(this.coins, { frustumCulled: false, castShadow: true, count: 0 });
     this.coins.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     // Checking for mistakes in shaders makes the page wait for each one.
@@ -719,6 +726,8 @@ export class Game {
     this.heading = 0;
     this.passed = [];
     this.carve = this.slide = this.drift = 0;
+    this.squealAt = null;
+    this.marks.clear();
     this.fuel = 0;
     this.turboUntil = 0;
     this.turboPower = 0;
@@ -733,7 +742,7 @@ export class Game {
     this.overSent = false;
     this.closeSide = [-9, -9];
     this.flatOut = false;
-    this.endFlightSong();
+    this.stopSong();
     this.skater.reset();
   }
 
@@ -842,7 +851,7 @@ export class Game {
     this.mode = "paused";
     this.pushHeld = this.brakeHeld = false;
     this.sound.rolling(0, 0);
-    this.endFlightSong();
+    this.stopSong();
     return true;
   }
 
@@ -865,15 +874,21 @@ export class Game {
     this.sound.setSong(slot, clip);
   }
 
-  /** Lets the player hear their own song from the menu. Call it from a click, even if the song is still being read. */
+  /** Turns the game's own tune for jumps or drifts on or off. */
+  setHouseSong(slot: HouseSlot, on: boolean) {
+    this.sound.setHouse(slot, on);
+  }
+
+  /** Lets the player hear a song from the menu. Call it from a click, even if the song is still being read. */
   trySong(slot: Slot | null) {
     this.sound.unlock();
-    this.sound.endSong();
+    this.stopSong();
     if (slot && this.sound.sing(slot)) this.sound.fadeSong();
   }
 
   stopSong() {
     this.sound.endSong();
+    this.sound.duck(null);
   }
 
   /** Turns the stickers on or off. */
@@ -881,21 +896,9 @@ export class Game {
     this.stickers = on;
   }
 
-  /** The one sound of a jump: the player's own song if they chose one, or else the video the page shows. */
+  /** The song of a jump. Jumping again before it has faded carries it on. */
   private startFlightSong() {
-    const playing = this.sound.keepSong("fly") || this.sound.sing("fly") || this.events.onFlight("up");
-    if (playing) this.sound.duck(true);
-  }
-
-  private endFlightSong() {
-    this.sound.endSong();
-    this.events.onFlight("stop");
-    this.sound.duck(false);
-  }
-
-  /** The page's song has finished its line, so the road can be heard again. */
-  flightSongOver() {
-    if (!this.sound.singing) this.sound.duck(false);
+    if (!this.sound.keepSong("fly")) this.sound.sing("fly");
   }
 
   /** Slaps a joke on this moment, if there has been a break since the last one. */
@@ -1183,25 +1186,48 @@ export class Game {
 
     const sliding = inside && this.cornering === "turned" && into < corner.length * 0.86;
     const slide = sliding ? corner.side : 0;
-    if (sliding && this.slide === 0 && live) {
-      this.sound.skid();
-      if (this.mode === "playing" && !this.sound.singing) {
-        if (this.sound.sing("turn")) this.sound.fadeSong();
-        else this.react("turn");
-      }
-    }
+    if (!sliding) this.squealAt = null;
+    else if (live && this.airTime < 0) this.squeal();
     this.slide += THREE.MathUtils.clamp(slide - this.slide, -dt * 5, dt * 5);
 
     if (into > corner.length && this.cornering !== "ahead" && this.planner.corners.length > 1) {
       if (this.cornering === "turned" && live) {
         this.stats.turns++;
-        this.thrill("Clean turn", 80);
+        this.thrill("Nice drift", 80);
       }
       this.cornering = "ahead";
       this.passed.push(corner);
       if (this.passed.length > 2) this.passed.shift();
       this.planner.corners.shift();
     }
+  }
+
+  /** Drifting: the wheels squeal all the way round, and the song for it starts. */
+  private squeal() {
+    if (this.squealAt === null) {
+      this.sound.skid();
+      this.shake = Math.max(this.shake, 0.3);
+      if (this.sound.sing("turn")) this.sound.fadeSong();
+      // The player's own sound does the talking.
+      if (!this.sound.hasOwn("turn")) this.react("turn");
+    } else if (this.time - this.squealAt > SQUEAL) this.sound.skid(0.8);
+    else return;
+    this.squealAt = this.time;
+  }
+
+  /** Smoke off the wheels, and the lines they leave. */
+  private burnRubber(dt: number, speed: number) {
+    const heel = this.skater.heel(new THREE.Vector3());
+    if (Math.random() < dt * 75) {
+      const color = this.wetOrSoft() ? this.dust() : DUST.tyre;
+      this.particles.burst(heel, 5, color, true, 0.7, { carried: speed * 0.18, big: 3.2 });
+    }
+    // Snow does not hold a tyre mark.
+    if (this.map.weather === "snow") return;
+    const across = Math.sin(this.slide * SWING) * TRUCK;
+    const along = Math.cos(this.slide * SWING) * TRUCK;
+    this.marks.draw(0, this.x + across, this.s + along);
+    this.marks.draw(1, this.x - across, this.s - along);
   }
 
   /** Missed the turn: hits the kerb, and loses speed and the multiplier. */
@@ -1266,7 +1292,6 @@ export class Game {
     this.trickTime = -1;
     if (this.mode === "playing") {
       this.sound.fadeSong();
-      this.events.onFlight("down");
       this.sound.land();
     }
     const done = this.tricksInAir;
@@ -1607,7 +1632,7 @@ export class Game {
     // They will be up again in a moment, so the camera stays behind them.
     if (this.race) this.orbitRoom = 0;
     this.sound.rolling(0, 0);
-    this.endFlightSong();
+    this.stopSong();
     this.sound.crash();
     if (cause !== "pothole" && cause !== "breaker" && cause !== "camel") this.sound.glass();
     this.react("crash", cause);
@@ -1677,6 +1702,7 @@ export class Game {
     if (!this.world) return;
     this.showRoad(this.world);
     this.world.street.update(this.s);
+    this.marks.update(this.s);
     this.weather?.update(dt, speed);
     this.rush.object.visible = this.turboPower > 0.05 && !this.calm;
     if (this.rush.object.visible) {
@@ -1729,6 +1755,8 @@ export class Game {
     if (y === 0 && (Math.abs(this.slide) > 0.5 || this.braking > 0.5) && Math.random() < dt * 90) {
       this.burst(this.skater.heel(new THREE.Vector3()), 2, this.dust());
     }
+    if (y === 0 && Math.abs(this.slide) > 0.35 && this.mode !== "demo") this.burnRubber(dt, speed);
+    else this.marks.lift();
     if (icy && y === 0 && Math.abs(offset) > 0.2 && Math.random() < dt * 60) {
       this.burst(new THREE.Vector3(this.x, 0.05, 0.2), 2, DUST.snow);
     }
@@ -1810,7 +1838,7 @@ export class Game {
     const aim = new THREE.Vector3(this.x * 0.62 + Math.tan(glance) * (8 + camera.position.z), (narrow ? 1.45 : 1.15) + lift * 0.7, -8);
     this.swing(aim, dt, narrow);
     camera.lookAt(aim);
-    if (!this.calm) camera.rotateZ(-this.slide * 0.05 - this.carve * 0.045 - this.lean * 0.012 + this.orbit * this.orbitSide * 0.1);
+    if (!this.calm) camera.rotateZ(-this.slide * 0.085 - this.carve * 0.045 - this.lean * 0.012 + this.orbit * this.orbitSide * 0.1);
     const slowed = this.slowed();
     camera.fov = this.baseFov + (this.calm ? 0 : this.turboPower * (narrow ? 9 : 17) + this.punch * 5 - slowed * 9);
 

@@ -12,6 +12,7 @@ export const STICKERS = [
   "skull", "crying", "scream", "stone", "violin", "cricket", "goat", "clown", "dizzy", "melting", "zany", "ghost", "bus", "taxi", "camel",
   "hot", "eyes", "cool", "rocket", "bolt", "plane", "star", "rooster", "butterfly", "helmet", "bandage", "pleading", "monocle", "boom",
   "party", "rich", "laughing", "fire",
+  "cow",
 ] as const;
 export type Sticker = (typeof STICKERS)[number];
 
@@ -67,10 +68,12 @@ export const MEMES: Record<Moment, readonly Meme[]> = {
     { sticker: "boom", text: "Saamne dekho, saamne!" },
     { sticker: "cool", text: "Left right, sab apna hai!" },
     { sticker: "eyes", text: "Ooooh!" },
+    { sticker: "fire", text: "Tyre garam, dimaag thanda!", weight: 2 },
   ],
   close: [
     { sticker: "scream", text: "Arre baap re!" },
     { sticker: "eyes", text: "Itna paas?" },
+    { sticker: "cow", text: "Araam se, beta.", weight: 2 },
     { sticker: "laughing", text: "Missed me!" },
   ],
   trick: [

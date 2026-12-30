@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { GoButton } from "@/components/GoButton";
 import { Sheet } from "@/components/Panels";
-import type { FlightVideo } from "@/components/useFlightVideo";
+import type { HouseSongs } from "@/components/useHouseSongs";
 import type { OwnSound, SoundTrouble } from "@/components/useOwnSound";
-import { SONG } from "@/game/flightSong";
 import { clock, latest, SLOTS, type Slot } from "@/game/ownSound";
+import { HOUSE, type HouseSlot } from "@/game/soundBank";
 
 const TROUBLE: Record<SoundTrouble, string> = {
   big: "That file is too big. Choose one under 60 MB.",
@@ -15,15 +15,15 @@ const TROUBLE: Record<SoundTrouble, string> = {
 
 const MOMENTS: Record<Slot, { name: string; when: string }> = {
   fly: { name: "Jumping", when: "It plays every time you jump." },
-  turn: { name: "Turning", when: "It plays when you slide round a corner." },
+  turn: { name: "Drifting", when: "It plays when you drift round a corner." },
   crash: { name: "Crashing", when: "It plays when you crash, in place of ours." },
 };
 
 /** Where players bring their own music and meme sounds. */
-export function OwnSoundPanel({ sounds, muted, video, onBack }: {
+export function OwnSoundPanel({ sounds, muted, house, onBack }: {
   sounds: Record<Slot, OwnSound>;
   muted: boolean;
-  video: FlightVideo;
+  house: HouseSongs;
   onBack: () => void;
 }) {
   const [slot, setSlot] = useState<Slot>("fly");
@@ -39,44 +39,34 @@ export function OwnSoundPanel({ sounds, muted, video, onBack }: {
           </label>
         ))}
       </fieldset>
-      {slot === "fly" && !sounds.fly.song && <Video video={video} muted={muted} />}
+      {slot !== "crash" && !sounds[slot].song && <House key={`house-${slot}`} slot={slot} house={house} muted={muted} />}
       <Chosen key={slot} slot={slot} sound={sounds[slot]} muted={muted} />
       <GoButton onClick={onBack}>Done</GoButton>
     </Sheet>
   );
 }
 
-/** The song jumps play unless the player has chosen their own. */
-function Video({ video: { on, from, shown, failed, listen, move, stop, toggle }, muted }: { video: FlightVideo; muted: boolean }) {
+/** The game's own tune, which plays unless the player has chosen theirs. */
+function House({ slot, house: { on, toggle, listen, stop }, muted }: { slot: HouseSlot; house: HouseSongs; muted: boolean }) {
   useEffect(() => stop, [stop]);
-  const status = muted
-    ? "The game’s sound is off. Turn it on with the speaker button."
-    : failed
-      ? "YouTube can’t be reached, so jumps are silent for now."
-      : "Every jump plays this line from the singer’s own YouTube video.";
   return (
     <div className="song">
-      <button type="button" role="switch" aria-checked={on} className="switch" onClick={toggle}>
-        {SONG.title}, {SONG.singer}
-        <span aria-hidden="true">{on ? "On" : "Off"}</span>
+      <button type="button" role="switch" aria-checked={on[slot]} className="switch" onClick={() => toggle(slot)}>
+        Our tune, {HOUSE[slot].title}
+        <span aria-hidden="true">{on[slot] ? "On" : "Off"}</span>
       </button>
-      {on && (
+      {on[slot] && (
         <>
-          <p className="goal" role="status">
-            {status}
-          </p>
+          {muted && (
+            <p className="goal" role="status">
+              The game’s sound is off. Turn it on with the speaker button.
+            </p>
+          )}
           <div className="song-steps">
-            <button type="button" className="small" onClick={() => move(-0.5)}>
-              Earlier
-            </button>
-            <button type="button" className="small" onClick={shown ? stop : listen}>
-              {shown ? "Stop" : "Listen"}
-            </button>
-            <button type="button" className="small" onClick={() => move(0.5)}>
-              Later
+            <button type="button" className="small" onClick={() => listen(slot)}>
+              Listen
             </button>
           </div>
-          <p className="goal">Starts at {clock(from)}</p>
         </>
       )}
       <p>Or use a song of your own:</p>
