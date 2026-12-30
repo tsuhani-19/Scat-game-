@@ -286,7 +286,7 @@ export class Sound {
     const gain = this.ctx.createGain();
     const t = this.ctx.currentTime;
     gain.gain.setValueAtTime(0, t);
-    gain.gain.linearRampToValueAtTime(picked.gain, t + 0.06);
+    gain.gain.linearRampToValueAtTime(picked.gain, t + (picked.loop ? 0.01 : 0.06));
     source.connect(gain).connect(this.out);
     source.start(0, picked.start);
     this.duck(slot);
@@ -310,17 +310,16 @@ export class Sound {
     source.stop(t + 1.1);
   }
 
-  /** Another jump before the song has faded: it carries on. */
-  keepSong(slot: Slot) {
-    if (this.song?.slot !== slot || !this.ctx) return false;
+  /** The wheels are down: the song of a jump stops with it, and the road comes back. */
+  landSong() {
+    if (this.song?.slot !== "fly" || !this.ctx) return;
     const { source, gain } = this.song;
+    this.song = null;
     const t = this.ctx.currentTime;
     gain.gain.cancelScheduledValues(t);
-    gain.gain.setTargetAtTime(this.song.level, t, 0.05);
-    source.stop(t + 60);
-    this.song.until = Math.max(this.song.until, t + 1);
-    this.duck(slot);
-    return true;
+    gain.gain.setTargetAtTime(0, t, 0.045);
+    source.stop(t + 0.3);
+    this.duck(null);
   }
 
   /** The road goes quiet under a song, and comes back for null. */

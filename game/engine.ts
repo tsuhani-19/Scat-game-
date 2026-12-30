@@ -896,9 +896,9 @@ export class Game {
     this.stickers = on;
   }
 
-  /** The song of a jump. Jumping again before it has faded carries it on. */
+  /** The song of a jump. It stops when they land. */
   private startFlightSong() {
-    if (!this.sound.keepSong("fly")) this.sound.sing("fly");
+    this.sound.sing("fly");
   }
 
   /** Slaps a joke on this moment, if there has been a break since the last one. */
@@ -1291,7 +1291,7 @@ export class Game {
     this.airFrom = 0;
     this.trickTime = -1;
     if (this.mode === "playing") {
-      this.sound.fadeSong();
+      this.sound.landSong();
       this.sound.land();
     }
     const done = this.tricksInAir;

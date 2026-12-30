@@ -184,69 +184,56 @@ def line(text):
 
 
 def fly():
-    """Pagal Udaan: for jumps. A bhangra band let loose at a rave, and it starts on the drop."""
-    song = Track(152, 8)
-    tune = Track(152, 8)
-    air = Track(152, 8)
-    # The tumbi: one string, plucked like mad.
-    licks = [
-        "A5 A5 D5 A5 C6 A5 G5 A5 F5 G5 A5 D5 F5 E5 D5 C5",
-        "D5 D5 A5 D5 C6 D5 A5 G5 A5 - A5 C6 D6 C6 A5 G5",
-        "A#5 A#5 F5 A#5 D6 A#5 A5 A#5 G5 A5 A#5 F5 A5 G5 F5 E5",
-        "C5 E5 G5 C6 - C6 A#5 A5 G5 A5 G5 E5 C5 E5 G5 A5",
+    """Pagal Udaan: for jumps. The same band as the drift, taking off.
+
+    A jump lasts six sixteenths, and each one plays the next bar. So every bar opens with everything
+    at once and a riff that climbs for six; the rest of it is for ramps, which last longer.
+    """
+    song = Track(144, 8)
+    loud = Track(144, 8)
+    climbs = [
+        "E4 G#4 B4 E5 G#5 B5", "E4 B4 E5 D5 E5 G#5", "A4 C5 E5 A5 G#5 A5", "B4 D5 F5 G#5 B5 D6",
+        "E5 E5 G#5 E5 B5 E6", "G#4 B4 D5 F5 G#5 B5", "F4 A4 C5 F5 A5 C6", "E5 F5 G#5 A5 B5 E6",
     ]
-    chords = [("D4", "A4", "D5", "F5"), ("D4", "A4", "C5", "F5"), ("A#3", "F4", "A#4", "D5"), ("C4", "G4", "C5", "E5")]
-    roots = ["D2", "D2", "A#1", "C2"]
+    tails = ["B5 A5 G#5 F5", "E5 F5 G#5 B5", "C6 B5 A5 G#5", "D6 C6 B5 G#5"]
+    chords = [("E3", "B3", "E4"), ("E3", "B3", "E4"), ("A3", "E4", "A4"), ("E3", "B3", "E4"),
+              ("E3", "B3", "E4"), ("G#3", "D4", "G#4"), ("F3", "C4", "F4"), ("E3", "B3", "E4")]
+    horns = [("E4", "G#4", "B4"), ("E4", "G#4", "B4"), ("A4", "C5", "E5"), ("G#4", "B4", "D5"),
+             ("E4", "G#4", "B4"), ("G#4", "B4", "D5"), ("F4", "A4", "C5"), ("E4", "G#4", "B4")]
+    roots = ["E1", "E1", "A1", "E1", "E1", "G#1", "F1", "E1"]
     for bar in range(8):
         at = bar * 16
-        part = bar % 4
-        for i, note in enumerate(licks[part].split()):
-            if note != "-":
-                tune.add(at + i, pluck(note, 0.22, 9000), 0.36 if i % 4 else 0.46, -0.15)
-                tune.add(at + i, np.tanh(3 * pluck(note, 0.12, 6000)), 0.1, 0.3)
-        # Stabs from a wall of synths, off the beat.
-        for beat, long in ((0, 2), (3, 2), (6, 2), (10, 2), (13, 2.6)):
-            air.add(at + beat, brass(chords[part], long * song.step), 0.12, 0.45)
-            air.add(at + beat + 0.12, brass(chords[part], long * song.step), 0.1, -0.45)
-        # A bass that ducks out of the way of the drum.
-        for beat in (2, 3, 6, 7, 10, 11, 14, 15):
-            song.add(at + beat, guitar((roots[part],), song.step * 0.95, 4), 0.34)
-        for beat in (0, 4, 8, 12):
-            song.add(at + beat, kick(48), 0.95)
-            song.add(at + beat + 2, hat(0.07), 0.3, 0.25)
-        for beat in (4, 12):
-            song.add(at + beat, clap(), 0.75)
-        # Dhol, in the swinging bhangra beat.
-        for beat in (0, 3, 6, 8, 11, 14):
-            song.add(at + beat, drum(92, 0.13, 0.25), 0.45, -0.3)
-        for beat, hit in ((1, 0.2), (2, 0.32), (4, 0.24), (5, 0.34), (7, 0.24), (9, 0.2), (10, 0.34), (12, 0.24), (13, 0.34), (15, 0.28)):
-            song.add(at + beat, drum(390, 0.03, 1.2), hit, 0.35)
+        # Take-off.
+        t = times(0.9)
+        song.add(at, band(noise(0.9), 3000, 13000) * np.exp(-t / 0.2), 0.42, 0.1)
+        song.add(at, kick(40, 1.2, 0.45), 0.7)
+        for beat, long in ((0, 2.6), (3, 1.6), (6, 3), (10, 1.6), (13, 2)):
+            wave = guitar(chords[bar][:2], long * song.step * 0.95)
+            song.add(at + beat, wave, 0.27, -0.55)
+            song.add(at + beat + 0.06, wave, 0.23, 0.55)
+            loud.add(at + beat, brass(horns[bar], long * song.step), 0.2 if beat else 0.26, 0.1)
+        for i, note in enumerate(climbs[bar].split()):
+            lead = guitar((note,), song.step * (2.4 if i == 5 else 0.95), 5, 0.02)
+            loud.add(at + i, lead, 0.24 + i * 0.014, -0.1)
+        for i, note in enumerate(tails[bar % 4].split()):
+            loud.add(at + 8 + i * 2, guitar((note,), song.step * 1.9, 5, 0.03), 0.22, -0.1)
         for i in range(16):
-            song.add(at + i, hat(0.018), 0.11, -0.4)
-        if part == 3:
-            for i in range(8):
-                song.add(at + 8 + i, drum(170 + i * 34, 0.07, 1), 0.2 + i * 0.045, 0.6 - i * 0.17)
-    # The crowd: "hey!" on the beats that need it.
-    for at in (0, 6, 12, 32, 38, 44, 64, 70, 76, 96, 102, 108):
-        t = times(0.2)
-        shout = saw(2 * np.pi * np.cumsum(230 - 260 * t) / RATE, 230, 5000)
-        shout = band(shout, 450, 750) + 0.8 * band(shout, 1700, 2300) + 0.25 * band(noise(0.2), 900, 3500)
-        for side, late in ((-0.7, 0), (0, 0.08), (0.7, 0.15)):
-            song.add(at + late, shout * shape(len(t), 0.012, 0.09), 0.36, side)
-    # The second half throws a wild flute over the top.
-    last = None
-    wild = """
-      D6:1 F6:1 A6:2 G6:1 F6:1 A6:4 G6:1 F6:1 E6:1 F6:1 D6:2      A6:1 C7:1 A6:1 G6:1 A6:4 F6:1 G6:1 F6:1 D6:1 F6:4
-      A#6:3 A6:1 G6:1 A6:1 F6:2 D6:1 F6:1 A6:1 A#6:1 A6:4      G6:1 E6:1 C6:1 E6:1 G6:1 A6:1 A#6:1 B6:1 C7:8"""
-    for at, note, long in line(wild):
-        tune.add(64 + at, bansuri(note, long * song.step * 0.98, last), 0.34, 0.15)
-        last = note
-    # A crash to take off on, at the top of each half.
-    for at in (0, 64):
-        t = times(1.4)
-        song.add(at, band(noise(1.4), 3000, 13000) * np.exp(-t / 0.35), 0.4, 0.1)
-        song.add(at, kick(38, 1, 0.5), 0.5)
-    return hall(song.sound + echo(tune.sound, [(song.step * 3, 0.3), (song.step * 6, 0.12)]) + air.sound, 0.7, 0.1)
+            if i % 4:
+                song.add(at + i, guitar((roots[bar],), song.step * 0.9, 3), 0.27 if i % 2 == 0 else 0.19)
+        for beat in (0, 4, 8, 12):
+            song.add(at + beat, kick(46), 0.85)
+        for beat in (4, 12):
+            song.add(at + beat, clap(), 0.7)
+        # The dhol rolls upwards with the riff.
+        for i in range(6):
+            song.add(at + i, drum(200 + i * 45, 0.05, 1.0), 0.3 + i * 0.03, -0.5 + i * 0.2)
+        for beat in (0, 3, 6, 8, 11, 14):
+            song.add(at + beat, drum(82, 0.12, 0.2), 0.42, -0.25)
+        for beat, hit in ((7, 0.2), (9, 0.24), (10, 0.3), (12, 0.2), (13, 0.3), (15, 0.28)):
+            song.add(at + beat, drum(340, 0.035, 1.1), hit, 0.35)
+        for i in range(16):
+            song.add(at + i, hat(0.05 if i % 4 == 2 else 0.018), 0.22 if i % 4 == 2 else 0.1, 0.2)
+    return hall(song.sound + echo(loud.sound, [(song.step * 2, 0.2), (song.step * 4, 0.08)]), 0.6, 0.08)
 
 
 def drift():

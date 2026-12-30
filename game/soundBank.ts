@@ -52,7 +52,7 @@ export const AIR = {
  * `starts` are the places it may begin, taken in turn. Both begin where a phrase does.
  */
 export const HOUSE = {
-  fly: { file: "song_fly", title: "Pagal Udaan", length: 12.632, starts: [0, 6.316] },
+  fly: { file: "song_fly", title: "Pagal Udaan", length: 13.333, starts: [0, 1.667, 3.333, 5, 6.667, 8.333, 10, 11.667] },
   turn: { file: "song_turn", title: "Garam Tyre", length: 13.333, starts: [0, 6.667] },
 } as const;
 export type HouseSlot = keyof typeof HOUSE;

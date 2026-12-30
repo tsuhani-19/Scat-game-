@@ -51,7 +51,7 @@ that serves it from the top of a domain, such as Vercel, no settings are needed.
 - There are 22 goals, done one at a time.
 - A helmet saves you from one crash. A magnet pulls in coins.
 - **Let’s skate** leads to the skaters and the roads. Pick one of each there, and rename any of the four skaters. The name shows in races and on the leaderboard.
-- Every jump plays "Pagal Udaan", and every drift plays "Garam Tyre". Both tunes were written for this game. **Your sounds** switches them off.
+- Every jump plays "Pagal Udaan" until the wheels land, and every drift plays "Garam Tyre". Both tunes were written for this game. **Your sounds** switches them off.
 - Steer into a corner in time and you drift round it, with smoke and tyre marks.
 - Stickers and funny lines pop up when you go flat out, take a corner, fly, or squeeze past a bus. Pause the game to switch them off.
 - **Your sounds** plays your own music or meme sounds when you jump, turn a corner or crash. Choose a file and the moment it

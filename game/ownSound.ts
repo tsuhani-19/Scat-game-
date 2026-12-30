@@ -10,7 +10,7 @@ export const SLOTS: readonly Slot[] = ["fly", "turn", "crash"];
 
 /** Seconds kept from the chosen moment on. Longer than any flight. */
 export const CLIP = 12;
-/** Flights and corners are short, so a song goes on at least this many seconds, to finish its line. */
+/** Corners are short, so a song goes on at least this many seconds, to finish its line. A jump's stops on landing: `fly` is only for hearing it in the menu. */
 export const HEARD: Record<Slot, number> = { fly: 4.6, turn: 3.2, crash: 5 };
 /** Largest file worth reading, in bytes, and the longest song in seconds. Unpacked, a song takes about 20 MB a minute. */
 export const MOST = 60 * 1024 * 1024;
