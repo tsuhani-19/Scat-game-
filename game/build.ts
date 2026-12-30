@@ -59,7 +59,7 @@ export function roadAt(d: number) {
   const t = THREE.MathUtils.clamp((d + BACK) / STEP, 0, SAMPLES - 1.001);
   const i = Math.floor(t);
   const p = points[i].clone().lerp(points[i + 1], t - i);
-  return { x: p.x, ahead: p.y, turn: p.z, y: p.w };
+  return { x: p.x, ahead: p.y, turn: p.z, y: p.w, /** Metres it rises in each metre. */ climb: (points[i + 1].w - points[i].w) / STEP };
 }
 
 const BEND = `
@@ -76,13 +76,20 @@ float roadCurve(float d) {
   int i = int((d + ${BACK.toFixed(1)}) / ${STEP.toFixed(1)});
   return (pathAt(i + 1).z - pathAt(i).z) / ${STEP.toFixed(1)};
 }
+float roadClimb(float d) {
+  float t = (d + ${BACK.toFixed(1)}) / ${STEP.toFixed(1)};
+  int i = clamp(int(t), 1, ${SAMPLES - 3});
+  float a = pathAt(i).w;
+  float b = pathAt(i + 1).w;
+  return mix(b - pathAt(i - 1).w, pathAt(i + 2).w - a, clamp(t - float(i), 0.0, 1.0)) / ${(STEP * 2).toFixed(1)};
+}
 vec4 bendRoad(vec3 world, float d) {
   d = onPath(d);
   vec4 p = roadPoint(d);
   float past = -world.z - d;
   float c = cos(p.z);
   float s = sin(p.z);
-  return vec4(p.x + c * world.x + s * past, world.y + p.w, -(p.y - s * world.x + c * past), 1.0);
+  return vec4(p.x + c * world.x + s * past, world.y + p.w + roadClimb(d) * past, -(p.y - s * world.x + c * past), 1.0);
 }`;
 
 const NOISE = `

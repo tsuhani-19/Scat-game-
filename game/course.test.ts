@@ -5,6 +5,7 @@ import { MAPS } from "./maps.ts";
 import { SLOT_WIDTH, TrafficPlanner, seededRandom } from "./planner.ts";
 
 const RUN = 6000;
+const TAU = Math.PI * 2;
 /** Half the width of the road. A bend tighter than this would fold it over itself. */
 const HALF_ROAD = SLOT_WIDTH * 3.4;
 
@@ -39,12 +40,15 @@ for (const map of MAPS) {
   });
 
   test(`${map.name}: hills are continuous and their slope is right`, () => {
+    const { hill, hillEvery } = map.winding;
+    // Over a crest, a pothole must come into view in time to jump it: about 40 m off, from the camera.
+    assert.ok(hill * (TAU / hillEvery) ** 2 * 0.75 < 0.0037);
     for (let s = 100; s < 1500; s += 7) {
       const { height, slope } = hillAt(s, map.winding);
       const rise = (hillAt(s + 0.5, map.winding).height - hillAt(s - 0.5, map.winding).height);
       assert.ok(Math.abs(rise - slope) < 0.002, `at ${s} m`);
       assert.ok(Math.abs(slope) < 0.2, `too steep at ${s} m`);
-      assert.ok(Math.abs(height) <= map.winding.hill + 1e-9);
+      assert.ok(Math.abs(height - (map.winding.climb ?? 0) * s) <= map.winding.hill + 1e-9);
     }
   });
 }

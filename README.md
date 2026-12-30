@@ -80,11 +80,11 @@ There is no server. Browsers find each other through free public relays (the lis
 
 | Road | What is different |
 |---|---|
-| Sheher | City street with buses, trucks, autos and taxis |
-| Pahadi Rasta | Mountain road that winds, climbs and drops between sharp corners. Fallen rocks and trees |
+| Sheher | City street that dips under flyovers, with buses, trucks, autos and taxis |
+| Pahadi Rasta | Mountain road that never stops climbing, with hairpins, waterfalls and a tunnel. Fallen rocks and trees |
 | Barf | Snow and ice. Moving sideways takes longer |
-| Registan | Fastest road. Camel carts, and dust storms that cut how far you can see |
-| Samundar | Beach road with the busiest gaps |
+| Registan | Fastest road, over dunes and through fort gates. Camel carts, and dust storms that cut how far you can see |
+| Samundar | Beach road that snakes along the sea, with the busiest gaps |
 | Raat | City at night in the rain, lit by headlights |
 
 Each road keeps its own best score.
@@ -100,7 +100,7 @@ To add one, describe it in `game/maps.ts`, build its scenery in `game/street.ts`
 - `game/planner.ts`: what traffic comes and when. The rules that keep it fair are here.
 - `game/skaters.ts`: who you can play as. `game/skater.ts` poses their joints every frame, and
   `game/board.ts` builds the skateboard.
-- `game/course.ts`: where the road bends and climbs. `game/build.ts` has the shader that bends the picture to match. The
+- `game/course.ts`: where the road bends and climbs. `climb` in `game/maps.ts` makes a road that keeps going up. `game/build.ts` has the shader that bends the picture to match. The
   game itself runs on a straight road.
 - `game/assets.ts`: loads the models and photographs in `public/`, and frees them when you change road.
 - `game/human.ts`: skin, hair, cloth and faces: the shading that makes the skaters look real, and their blinks and glances.

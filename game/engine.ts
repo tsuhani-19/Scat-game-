@@ -138,6 +138,8 @@ const BUDGET = 6.5;
 /** How much quicker than usual a late trick may be done, so a press is not wasted. */
 const HURRY = 0.7;
 const COINS = 96;
+/** Metres climbed between one announcement and the next. */
+const HEIGHT_EVERY = 25;
 /** Vehicles nearer than this cast shadows. */
 const SHADE_NEAR = 44;
 const SKATER_HALF = 0.24;
@@ -206,6 +208,10 @@ export class Game {
   private weather: Weather | null = null;
   private readonly rush = new Weather("rush");
   private readonly skater = new Skater();
+  /** Tips the skater with the slope of the road. */
+  private readonly mount = new THREE.Group();
+  /** The highest they have been told about, in metres. */
+  private toldHeight = 0;
   private readonly rivals = new Map<string, Rival>();
   /** Times are on the page's own clock, which keeps going while the tab is hidden. */
   private race: { length: number; offAt: number; lastCallAt: number; over: boolean } | null = null;
@@ -354,7 +360,8 @@ export class Game {
     this.sun.shadow.normalBias = 0.022;
     Object.assign(this.sun.shadow.camera, { left: -32, right: 32, top: 34, bottom: -34, near: 1, far: 150 });
     this.lamp.position.set(0.5, 5, 2.4);
-    this.scene.add(this.sun, this.sun.target, this.lamp, this.skater.root);
+    this.scene.add(this.sun, this.sun.target, this.lamp, this.mount);
+    this.mount.add(this.skater.root);
 
     this.planner = new TrafficPlanner(map.rules);
     this.rush.object.visible = false;
@@ -728,6 +735,7 @@ export class Game {
     this.carve = this.slide = this.drift = 0;
     this.squealAt = null;
     this.marks.clear();
+    this.toldHeight = 0;
     this.fuel = 0;
     this.turboUntil = 0;
     this.turboPower = 0;
@@ -1047,6 +1055,7 @@ export class Game {
       // A moment of safety when it runs out, to find a gap again.
       if (burning) this.safeUntil = Math.max(this.safeUntil, this.turboUntil + 1.2);
       this.stats.distance = Math.floor(this.s);
+      if (this.mode === "playing") this.tellHeight();
       this.stats.topSpeed = Math.max(this.stats.topSpeed, Math.floor(speed * 3.6));
     } else {
       // Everything stops where it is, so the crash stays in view.
@@ -1063,6 +1072,14 @@ export class Game {
     }
     for (const entry of this.entries) this.updateEntry(entry, dt, speed);
     if (this.entries.some((e) => e.done)) this.entries = this.entries.filter((e) => !e.done);
+  }
+
+  /** On a road that climbs, says how high they have come. */
+  private tellHeight() {
+    const { climb, from = 0 } = this.map.winding;
+    if (!climb || hillAt(this.s, this.map.winding).height < this.toldHeight + HEIGHT_EVERY) return;
+    this.toldHeight += HEIGHT_EVERY;
+    this.events.onPop(`${(from + this.toldHeight).toLocaleString("en-IN")} m up`, 0);
   }
 
   /** Whether the race has yet to start. */
@@ -1253,11 +1270,11 @@ export class Game {
     const { winding } = this.map;
     const corners = this.bends();
     const here = hillAt(this.s, winding);
-    // Seen from the skater, who tilts with the slope.
     layRoad(
       (d) => curvatureAt(this.s + d, corners, winding),
-      (d) => hillAt(this.s + d, winding).height - here.height - here.slope * d,
+      (d) => hillAt(this.s + d, winding).height - here.height,
     );
+    this.mount.rotation.x = Math.atan(here.slope);
     travelled.value = this.s;
     riderAt.value = this.x;
     const last = this.passed.at(-1);
@@ -1829,16 +1846,19 @@ export class Game {
       (narrow ? 3.7 : 2.9) + (Math.random() - 0.5) * jolt,
       narrow ? 6.3 : 5.3,
     );
+    // Lie back on the way up and look down on the way down, so a hill looks like one.
+    const slope = Math.tan(this.mount.rotation.x);
+    camera.position.y -= slope * camera.position.z * 0.7;
     // Rise with big jumps, and pull the view wide at turbo speed.
     const lift = Math.max(0, this.height() - JUMP_HEIGHT) * 0.55;
     camera.position.y += lift;
     // Look into corners, to see round them, and tip with the turn.
     const next = roadAt(16);
     const glance = Math.atan2(next.x, next.ahead + camera.position.z) * (narrow ? 1 : 0.75);
-    const aim = new THREE.Vector3(this.x * 0.62 + Math.tan(glance) * (8 + camera.position.z), (narrow ? 1.45 : 1.15) + lift * 0.7, -8);
+    const aim = new THREE.Vector3(this.x * 0.62 + Math.tan(glance) * (8 + camera.position.z), (narrow ? 1.45 : 1.15) + lift * 0.7 + slope * 5, -8);
     this.swing(aim, dt, narrow);
     camera.lookAt(aim);
-    if (!this.calm) camera.rotateZ(-this.slide * 0.085 - this.carve * 0.045 - this.lean * 0.012 + this.orbit * this.orbitSide * 0.1);
+    if (!this.calm) camera.rotateZ(-this.slide * 0.085 - this.carve * 0.075 - this.lean * 0.012 + this.orbit * this.orbitSide * 0.1);
     const slowed = this.slowed();
     camera.fov = this.baseFov + (this.calm ? 0 : this.turboPower * (narrow ? 9 : 17) + this.punch * 5 - slowed * 9);
 

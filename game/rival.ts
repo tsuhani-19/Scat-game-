@@ -119,7 +119,7 @@ export class Rival {
     // Only this player's own picture is bent to the road, so stand them where the road really is.
     const here = roadAt(away);
     this.root.position.set(here.x, here.y, -here.ahead);
-    this.root.rotation.y = -here.turn;
+    this.root.rotation.set(Math.atan(here.climb), -here.turn, 0, "YXZ");
     // Names stay readable far away.
     const size = Math.max(1, away / 15);
     this.tag.scale.set(1.5 * size, 0.375 * size, 1);

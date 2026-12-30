@@ -72,6 +72,24 @@ const NEEDS: Record<MapId, Needs> = {
 /** What the hazards on each road are made of. */
 const HAZARDS: Partial<Record<MapId, string>> = { pahadi: "log" };
 
+/** Height of the roofs over the road. The highest flight and its camera pass under. */
+const ROOF = 8.6;
+
+/** Lays a picture on something built at its true size, whichever way each side faces. */
+function metres(shape: THREE.BufferGeometry) {
+  const g = shape.index ? shape.toNonIndexed() : shape;
+  const p = g.getAttribute("position");
+  const n = g.getAttribute("normal");
+  const uv = new Float32Array(p.count * 2);
+  for (let i = 0; i < p.count; i++) {
+    const [x, y, z] = [Math.abs(n.getX(i)), Math.abs(n.getY(i)), Math.abs(n.getZ(i))];
+    uv[i * 2] = x > y && x > z ? p.getZ(i) : p.getX(i);
+    uv[i * 2 + 1] = y > x && y > z ? p.getZ(i) : p.getY(i);
+  }
+  g.setAttribute("uv", new THREE.BufferAttribute(uv, 2));
+  return g;
+}
+
 /** Everything a road needs, already loaded. */
 export interface Kit {
   model(name: string): Model;
@@ -508,6 +526,145 @@ export class Street {
     });
   }
 
+  // Landmarks ------------------------------------------------------------------
+
+  /** Plaster or rock for something built, coloured to suit. */
+  private masonry(color: number, tile = 4, snow = 0, shape: Look["shape"] = "ground") {
+    const map = this.own(this.kit.picture("tex/painted_plaster_wall_diff").clone());
+    map.wrapS = map.wrapT = THREE.RepeatWrapping;
+    map.repeat.set(1 / tile, 1 / tile);
+    return this.own(onRoad(new THREE.MeshStandardMaterial({ map, color, roughness: 0.92, side: THREE.DoubleSide }), { shape, lamps: this.lamps, snow }));
+  }
+
+  /** A roof over the road, on pillars at its open side. `shut` closes the other side too. */
+  private gallery(at: number[], long: number, color: number, { shut = true, snow = 0 }: { shut?: boolean; snow?: number } = {}) {
+    const rows = Math.ceil(long / 2);
+    const box = (w: number, h: number, d: number, x: number, y: number, z: number, cuts = 1) =>
+      metres(new THREE.BoxGeometry(w, h, d, 6, 1, cuts).translate(x, y, z));
+    const wide = EDGE + 1.9;
+    const parts = [
+      box(wide * 2 + 1.6, 0.9, long, 0, ROOF + 0.45, 0, rows),
+      // The lip that hangs down over the valley.
+      box(0.5, 1.5, long, wide + 0.6, ROOF - 0.5, 0, rows),
+    ];
+    for (let z = -long / 2 + 1; z <= long / 2 - 1; z += 5) {
+      parts.push(box(0.9, ROOF, 0.9, wide + 0.2, ROOF / 2, z));
+      if (!shut) parts.push(box(0.9, ROOF, 0.9, -wide - 0.2, ROOF / 2, z));
+      // Beams under the roof, which flick past overhead.
+      parts.push(box(wide * 2, 0.6, 0.6, 0, ROOF - 0.25, z));
+    }
+    if (shut) parts.push(box(0.8, ROOF, long, -wide - 0.3, ROOF / 2, 0, rows));
+    this.add([{ geometry: this.own(merge(parts)), material: this.masonry(color, 5, snow) }], at.map((a) => ({ at: a, x: 0 })), { shadow: true });
+  }
+
+  /** Another road crossing overhead, with its railings and a painted sign. */
+  private flyover(at: number[], color: number) {
+    const half = EDGE + 26;
+    const parts = [new THREE.BoxGeometry(half * 2, 1.5, 9).translate(0, ROOF + 1, 0)];
+    for (const z of [-4.4, 4.4]) parts.push(new THREE.BoxGeometry(half * 2, 0.95, 0.25).translate(0, ROOF + 2.1, z));
+    for (const side of [-1, 1]) {
+      parts.push(new THREE.BoxGeometry(1.5, ROOF + 0.4, 5).translate(side * (EDGE + 1.6), ROOF / 2, 0));
+      parts.push(new THREE.BoxGeometry(3.4, 1, 8).translate(side * (EDGE + 1.6), ROOF - 0.1, 0));
+    }
+    const spots = at.map((a) => ({ at: a, x: 0 }));
+    // It crosses the road, so it turns as one piece.
+    const material = this.masonry(color, 5, 0, "solid");
+    this.add([{ geometry: this.own(merge(parts.map(metres))), material }], spots, { shadow: true });
+    this.signs(at.flatMap((a, i) => [{ at: a - 4.6, x: i % 2 ? 3 : -3, y: ROOF + 1.5 }]), 7, 1.3);
+  }
+
+  /** A wall across the road with an arch to skate through. */
+  private gateway(at: number[], color: number, trim: number) {
+    const half = EDGE + 4.5;
+    const open = EDGE + 0.7;
+    const wall = new THREE.Shape();
+    wall.moveTo(-half, 0);
+    wall.lineTo(-half, 11.5);
+    // Battlements.
+    const teeth = 13;
+    for (let i = 0; i < teeth; i++) {
+      const x = -half + (i / teeth) * half * 2;
+      const w = (half * 2) / teeth;
+      wall.lineTo(x, 12.6);
+      wall.lineTo(x + w * 0.6, 12.6);
+      wall.lineTo(x + w * 0.6, 11.5);
+      wall.lineTo(x + w, 11.5);
+    }
+    wall.lineTo(half, 0);
+    wall.lineTo(open, 0);
+    wall.lineTo(open, 5.4);
+    wall.quadraticCurveTo(open * 0.86, 8.6, 0, 10.2);
+    wall.quadraticCurveTo(-open * 0.86, 8.6, -open, 5.4);
+    wall.lineTo(-open, 0);
+    const spots = at.map((a) => ({ at: a, x: 0 }));
+    const body = metres(new THREE.ExtrudeGeometry(wall, { depth: 3, bevelEnabled: false, curveSegments: 14 }).translate(0, 0, -1.5));
+    this.add([{ geometry: this.own(body), material: this.masonry(color) }], spots, { shadow: true });
+    const extra = [-1, 1].flatMap((side) => [
+      new THREE.CylinderGeometry(1.9, 2.2, 13, 14).translate(side * (half + 0.6), 6.5, 0),
+      new THREE.SphereGeometry(2.1, 14, 8, 0, Math.PI * 2, 0, Math.PI / 2).translate(side * (half + 0.6), 13, 0),
+      new THREE.ConeGeometry(0.18, 1.8, 8).translate(side * (half + 0.6), 15.8, 0),
+    ]).map(metres);
+    extra.push(metres(new THREE.BoxGeometry(half * 2, 0.5, 3.5).translate(0, 11.1, 0)));
+    this.add([{ geometry: this.own(merge(extra)), material: this.masonry(trim) }], spots, { shadow: true });
+  }
+
+  /** Water falling down the rock face, with spray at its foot. */
+  private waterfalls(spots: Spot[], high: number, wide: number) {
+    const streaks = this.own(canvasTexture(128, 512, (ctx) => {
+      for (let i = 0; i < 420; i++) {
+        const x = 64 + (scatter(i) + scatter(i + 0.5) - 1) * 58;
+        const long = 40 + scatter(i + 3) * 160;
+        const y = scatter(i + 7) * 512;
+        ctx.fillStyle = `rgba(244,250,255,${0.06 + scatter(i + 9) * 0.24})`;
+        // Drawn twice, so the picture joins up with itself.
+        for (const top of [y, y - 512]) ctx.fillRect(x, top, 1 + scatter(i + 11) * 4, long);
+      }
+    }));
+    streaks.wrapT = THREE.RepeatWrapping;
+    const water = this.own(onRoad(new THREE.MeshStandardMaterial({ map: streaks, color: 0x9fb2bd, transparent: true, depthWrite: false, side: THREE.DoubleSide, roughness: 0.6 })));
+    const sheet = new THREE.PlaneGeometry(wide, high, 6, 10);
+    const p = sheet.getAttribute("position");
+    // Leaps out from the top and widens as it drops.
+    for (let i = 0; i < p.count; i++) {
+      const down = 0.5 - p.getY(i) / high;
+      p.setX(i, p.getX(i) * (0.65 + down * 0.5));
+      p.setZ(i, Math.sqrt(down) * 1.1 + Math.sin(p.getX(i) * 4) * 0.12);
+    }
+    sheet.computeVertexNormals();
+    sheet.translate(0, high / 2, 0);
+    this.add([{ geometry: this.own(sheet), material: water }], spots, { receive: false });
+    this.moving.push(() => { streaks.offset.y = clock.value * 0.75; });
+    const spray = this.own(onRoad(new THREE.MeshBasicMaterial({ map: this.puff(), transparent: true, color: 0xc4d0d6, opacity: 0.34, depthWrite: false }), { shape: "card" }));
+    const square = this.own(new THREE.PlaneGeometry(1, 1).translate(0, 0.4, 0));
+    this.add([{ geometry: square, material: spray }], spots.flatMap((spot) => [0, 1, 2].map((i) => ({
+      at: spot.at + (i - 1) * 1.6, x: spot.x + 2.6 + i * 0.3, y: -0.6, size: 3.6 + i * 0.7,
+    }))), { receive: false });
+  }
+
+  /** A soft round cloud. */
+  private puff() {
+    return this.own(canvasTexture(256, 256, (ctx) => {
+      for (let i = 0; i < 60; i++) {
+        const a = scatter(i) * 6.28;
+        const far = scatter(i + 20) * 66;
+        const r = 26 + scatter(i + 40) * 34;
+        const [x, y] = [128 + Math.cos(a) * far * 1.1, 128 + Math.sin(a) * far * 0.7];
+        const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+        g.addColorStop(0, "rgba(255,255,255,.16)");
+        g.addColorStop(1, "rgba(255,255,255,0)");
+        ctx.fillStyle = g;
+        ctx.fillRect(x - r, y - r, r * 2, r * 2);
+      }
+    }));
+  }
+
+  /** Banks of cloud lying below the road, for the feeling of being high up. */
+  private cloudsBelow(color: number, spots: Spot[]) {
+    const material = this.own(onRoad(new THREE.MeshBasicMaterial({ map: this.puff(), color, transparent: true, opacity: 0.85, depthWrite: false }), { shape: "card" }));
+    const square = this.own(new THREE.PlaneGeometry(1, 1));
+    this.add([{ geometry: square, material }], spots, { receive: false, reach: 260 });
+  }
+
   /** Prayer flags on posts of their own. */
   private prayerFlags() {
     const span = EDGE + 4.2;
@@ -610,6 +767,7 @@ export class Street {
         }),
       );
     });
+    this.flyover([134, 280], night ? 0x8d8f98 : 0xc3bbb0);
     this.flags(8.4, EDGE + 4.4, 58, 5, night ? null : ["#e08a1e", "#d9551e", "#efc02c", "#c22f4a", "#f3e7cf"], 0.42);
     this.stand("cart", Array.from({ length: 4 }, (_, i) => ({ at: i * 75 + 22, x: (i % 2 ? 1 : -1) * (EDGE + 2.6), y: 0.2, yaw: (i % 2 ? -1 : 1) * (Math.PI / 2) })), { reach: 150 });
     this.stand("vespa", Array.from({ length: 5 }, (_, i) => ({ at: i * 60 + 40, x: (i % 2 ? -1 : 1) * (EDGE + 1.2), y: 0.2, yaw: (i % 2 ? 1 : -1) * 0.9 })), { reach: 110 });
@@ -657,11 +815,11 @@ export class Street {
     this.road({ shade: 1.25, wear: 0.9 });
     this.ground("grass_path_2", [[-EDGE + 0.15, 0.02], [-EDGE - 0.6, 0.05], [-EDGE - 6, 0.5]], 4, { tint: 0xd8d4c4 });
     this.ground("grass_path_2", [[EDGE - 0.15, 0.02], [EDGE + 0.6, 0.05], [EDGE + 2.6, -0.05]], 4, { tint: 0xd8d4c4 });
-    this.ground("aerial_grass_rock", [[EDGE + 2.5, -0.05], [EDGE + 4.5, -2.4], [EDGE + 13, -10], [EDGE + 40, -27], [EDGE + 90, -40], [EDGE + 230, -44]], 12, {
-      columns: 4, rough: lumps(1.1, 3), tint: 0xb9c49c, relief: 1.3, patchy: 0.8,
+    this.ground("aerial_grass_rock", [[EDGE + 2.5, -0.05], [EDGE + 4.5, -2.4], [EDGE + 13, -10], [EDGE + 40, -34], [EDGE + 90, -58], [EDGE + 230, -66]], 12, {
+      columns: 4, rough: (x, z) => lumps(1.1, 3)(x, z) * THREE.MathUtils.clamp((x - EDGE - 3) / 7, 0, 1), tint: 0xb9c49c, relief: 1.3, patchy: 0.8,
     });
     // Hillside above and behind the rock face.
-    this.ground("aerial_grass_rock", [[-EDGE - 9, 7.4], [-EDGE - 16, 10.5], [-EDGE - 40, 26], [-EDGE - 90, 52]], 12, {
+    this.ground("aerial_grass_rock", [[-EDGE - 9, 7.4], [-EDGE - 16, 10.5], [-EDGE - 34, 28], [-EDGE - 80, 60]], 12, {
       columns: 3, rough: lumps(1.3, 1), tint: 0xb9c49c, relief: 1.3, patchy: 0.8,
     });
 
@@ -675,7 +833,7 @@ export class Street {
     })), { reach: 170 });
     this.stand("barrier", Array.from({ length: 150 }, (_, i) => ({ at: i * 2, x: EDGE + 1.15, yaw: Math.PI / 2 })), { reach: 120 });
 
-    const slope = (x: number) => (x < 4.5 ? -((x - 2.5) / 2) * 2.4 : x < 13 ? -2.4 - ((x - 4.5) / 8.5) * 7.6 : -10 - ((x - 13) / 27) * 17);
+    const slope = (x: number) => (x < 4.5 ? -((x - 2.5) / 2) * 2.4 : x < 13 ? -2.4 - ((x - 4.5) / 8.5) * 7.6 : -10 - ((x - 13) / 27) * 24);
     (["fir0", "fir1", "fir2"] as const).forEach((tree, n) => {
       this.plant(tree, [
         ...Array.from({ length: 26 }, (_, i) => {
@@ -684,7 +842,7 @@ export class Street {
         }),
         ...Array.from({ length: 16 }, (_, i) => {
           const out = 10 + scatter(i + n * 23) * 26;
-          return { at: scatter(i * 5 + n * 17) * LOOP, x: -(EDGE + out), y: 7.6 + (out - 9) * 0.55, size: 0.9 + scatter(i + n * 3) * 0.7 };
+          return { at: scatter(i * 5 + n * 17) * LOOP, x: -(EDGE + out), y: 7.4 + (out < 16 ? (out - 9) * 0.44 : 3.1 + (out - 16) * 0.97) - 0.5, size: 0.9 + scatter(i + n * 3) * 0.7 };
         }),
       ]);
     });
@@ -693,6 +851,13 @@ export class Street {
     this.signs(Array.from({ length: 3 }, (_, i) => ({ at: i * 100 + 55, x: EDGE + 2, y: 2, yaw: -0.25 })), 3.4, 0.75, true);
     this.crowd("kurta", [stroll("kurta", 120, -(EDGE + 1.5), 0.05, 1), stroll("kurta", 262, -(EDGE + 1.2), 0.05, -1)], [{ at: 70, x: -(EDGE + 1.4), y: 0.05, yaw: 1.4 }]);
     this.crowd("shirt", [stroll("shirt", 30, -(EDGE + 1.3), 0.05, -1), stroll("shirt", 200, -(EDGE + 1.6), 0.05, 1)], [{ at: 212, x: -(EDGE + 1.5), y: 0.05, yaw: 1.2 }]);
+    this.waterfalls([{ at: 92, x: -(EDGE + 5.4), y: 0, yaw: Math.PI / 2, size: [1, 0.8, 1] }, { at: 268, x: -(EDGE + 5.4), y: 0, yaw: Math.PI / 2, size: [1.3, 0.84, 1] }], 13, 6.5);
+    this.gallery([177], 34, 0xb9ab98);
+    this.cloudsBelow(0xcfdae4, Array.from({ length: 46 }, (_, i) => {
+      const out = 20 + scatter(i + 2) * 74;
+      const size = 24 + scatter(i + 5) * 34;
+      return { at: i * 6.5, x: EDGE + out, y: -11 - out * 0.24 - scatter(i + 8) * 6, size: [size, size * 0.42, 1] as [number, number, number], pace: 0.6 + scatter(i) };
+    }));
     this.prayerFlags();
   }
 
@@ -759,6 +924,7 @@ export class Street {
     this.crowd("cardigan", [0, 1, 2].map((i) => stroll("cardigan", i * 100 + 40, (i % 2 ? 1 : -1) * (EDGE + 1.9), 0.42, i % 2 ? 1 : -1)), [{ at: 24, x: -(EDGE + 3.4), y: 0.36, yaw: 1.4 }, { at: 174, x: EDGE + 3.4, y: 0.36, yaw: -1.4 }]);
     this.crowd("shirt", [0, 1].map((i) => stroll("shirt", i * 150 + 95, (i % 2 ? -1 : 1) * (EDGE + 2), 0.42, i % 2 ? -1 : 1)), []);
     this.blowing(0xf3f7ff, 0.6);
+    this.gallery([228], 26, 0xdfe6ee, { shut: false, snow: 0.95 });
     this.prayerFlags();
   }
 
@@ -801,6 +967,7 @@ export class Street {
       });
       this.terraceSparse(side);
     }
+    this.gateway([196], 0xe0a566, 0xc9743f);
     this.plant("scrub0", Array.from({ length: 14 }, (_, i) => ({ at: i * 21 + 4, x: (i % 2 ? 1 : -1) * (EDGE + 3.4 + scatter(i) * 9), size: 0.7 + scatter(i + 2) * 0.6 })));
     this.plant("scrub1", Array.from({ length: 14 }, (_, i) => ({ at: i * 21 + 13, x: (i % 2 ? -1 : 1) * (EDGE + 3 + scatter(i + 7) * 12), size: 0.6 + scatter(i + 9) * 0.6 })));
     this.plant("rooibos0", Array.from({ length: 44 }, (_, i) => ({ at: i * 6.8, x: (i % 2 ? -1 : 1) * (EDGE + 0.9 + scatter(i + 3) * 8), size: 0.6 + scatter(i + 5) * 0.8 })), {}, false);

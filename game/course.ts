@@ -14,6 +14,10 @@ export interface Winding {
   /** Height of the hills, and roughly how far apart they are, in metres. */
   hill: number;
   hillEvery: number;
+  /** Metres it rises for every metre along, on top of the hills. A mountain road never stops climbing. */
+  climb?: number;
+  /** How high up it starts, in metres. */
+  from?: number;
 }
 
 /** Metres over which a corner tightens and opens out again. */
@@ -42,13 +46,13 @@ export function curvatureAt(s: number, corners: readonly Corner[], { bend, every
 }
 
 /** Height of the road at `s`, and how steeply it climbs there. */
-export function hillAt(s: number, { hill, hillEvery }: Winding) {
+export function hillAt(s: number, { hill, hillEvery, climb = 0 }: Winding) {
   if (!hill) return { height: 0, slope: 0 };
   const a = TAU / hillEvery;
   const b = a * 0.61;
   const ease = smooth(s / 90);
   return {
-    height: hill * ease * (Math.sin(s * a) * 0.6 + Math.sin(s * b + 2) * 0.4),
-    slope: hill * ease * (Math.cos(s * a) * a * 0.6 + Math.cos(s * b + 2) * b * 0.4),
+    height: climb * Math.max(0, s) + hill * ease * (Math.sin(s * a) * 0.6 + Math.sin(s * b + 2) * 0.4),
+    slope: (s > 0 ? climb : 0) + hill * ease * (Math.cos(s * a) * a * 0.6 + Math.cos(s * b + 2) * b * 0.4),
   };
 }
