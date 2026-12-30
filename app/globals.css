@@ -135,7 +135,7 @@ button {
 .flyer {
   position: absolute;
   inset: 0 0 0 auto;
-  width: max(64vw, 88vh);
+  width: max(64vw, 88dvh);
 }
 
 .view {
@@ -235,7 +235,7 @@ button {
   position: absolute;
   right: 2vw;
   bottom: -2%;
-  width: clamp(6.5rem, min(15vw, 28vh), 15rem);
+  width: clamp(6.5rem, min(15vw, 28dvh), 15rem);
   aspect-ratio: 1;
   pointer-events: auto;
   cursor: pointer;
@@ -327,11 +327,11 @@ button {
 /* Upright screens: beside the skater, clear of the title. */
 @media (max-aspect-ratio: 1/1) {
   .pal {
-    top: 19vh;
+    top: 19dvh;
     right: auto;
     bottom: auto;
     left: 2vw;
-    width: min(24vw, 12vh);
+    width: min(24vw, 12dvh);
   }
   .pal p {
     right: auto;
@@ -350,8 +350,8 @@ button {
 /* One big painted board, leaning. Its right edge carries the border painted on every truck. */
 .paint {
   position: absolute;
-  top: -30vh;
-  bottom: -30vh;
+  top: -30dvh;
+  bottom: -30dvh;
   left: -40vw;
   width: calc(40vw + var(--edge));
   border-right: 5px solid var(--ink);
@@ -364,8 +364,8 @@ button {
 
 .trim {
   position: absolute;
-  top: -30vh;
-  bottom: -30vh;
+  top: -30dvh;
+  bottom: -30dvh;
   left: var(--edge);
   width: 34px;
   border-right: 5px solid var(--ink);
@@ -443,7 +443,7 @@ button {
 }
 
 .title {
-  font: 400 clamp(3.4rem, min(7.9vw, 15.5vh), 9.5rem) / 0.9 var(--font-sign), sans-serif;
+  font: 400 clamp(3.4rem, min(7.9vw, 15.5dvh), 9.5rem) / 0.9 var(--font-sign), sans-serif;
   text-transform: uppercase;
   white-space: nowrap;
   color: var(--cream);
@@ -758,6 +758,7 @@ button {
 .paper,
 .you {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 1.1rem;
   min-width: 0;
 }
@@ -788,6 +789,7 @@ button {
   padding: clamp(1.1rem, 2.1vw, 1.8rem);
   border: 4px solid var(--ink);
   border-radius: 0.7rem;
+  overflow: clip;
   background: var(--cream);
   box-shadow: 9px 9px 0 rgb(21 18 43 / 0.85);
   color: var(--ink);
@@ -812,7 +814,7 @@ button {
 
 .skaters {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: clamp(0.5rem, 1.1vw, 1rem);
 }
 
@@ -944,7 +946,7 @@ input:focus-visible + .photo {
 
 .road-cards {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: clamp(0.5rem, 0.9vw, 0.8rem);
 }
 
@@ -1022,7 +1024,7 @@ input:focus-visible + .photo {
   top: 50%;
   right: max(clamp(1rem, 5vw, 5.5rem), env(safe-area-inset-right));
   width: min(27rem, 44vw);
-  max-height: calc(100vh - 5.5rem);
+  max-height: calc(100dvh - 5.5rem);
   overflow: hidden auto;
   translate: 0 -46%;
   border: 4px solid var(--ink);
@@ -1052,6 +1054,7 @@ input:focus-visible + .photo {
 
 .card-body {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 0.9rem;
   padding: 1.1rem 1.4rem 1.3rem;
 }
@@ -1817,7 +1820,7 @@ input:focus-visible + .photo {
 }
 
 .meme.big img {
-  width: min(28vh, 42vw, 15rem);
+  width: min(28dvh, 42vw, 15rem);
   animation: scream 0.09s 0.16s 14 alternate;
 }
 
@@ -1892,19 +1895,19 @@ input:focus-visible + .photo {
 /* Tall screens: the street above, the paint below. */
 @media (max-aspect-ratio: 1/1) {
   .poster {
-    --edge: 47vh;
+    --edge: 47dvh;
     --lean: -6deg;
   }
   .view {
     inset: 0 0 auto;
     width: 100%;
-    height: 56vh;
+    height: 56dvh;
   }
   .flyer {
     inset: 0 0 auto;
     width: 100%;
-    height: 46vh;
-    translate: calc(var(--px) * 26px) 0.5vh;
+    height: 46dvh;
+    translate: calc(var(--px) * 26px) 0.5dvh;
   }
   .flyer img {
     object-position: 50% 50%;
@@ -1915,7 +1918,7 @@ input:focus-visible + .photo {
   .paint {
     inset: var(--edge) -30vw auto;
     width: auto;
-    height: 80vh;
+    height: 80dvh;
     border-top: 5px solid var(--ink);
     border-right: 0;
     background:
@@ -1949,10 +1952,10 @@ input:focus-visible + .photo {
   }
   .poster > .front > .hero {
     align-content: end;
-    padding-bottom: 8vh;
+    padding-bottom: 8dvh;
   }
   .title {
-    font-size: min(16.5vw, 8.4vh);
+    font-size: min(16.5vw, 8.4dvh);
   }
   .tagline {
     max-width: none;
@@ -1986,7 +1989,7 @@ input:focus-visible + .photo {
   }
 }
 
-@media (max-width: 760px) {
+@media (max-width: 760px) and (min-height: 481px) {
   .setup {
     grid-template-columns: 1fr;
     align-items: start;
@@ -2134,7 +2137,7 @@ input:focus-visible + .photo {
     gap: 0.6rem;
   }
   .title {
-    font-size: min(8.7vw, 13.5vh);
+    font-size: min(8.7vw, 13.5dvh);
   }
   .tagline {
     max-width: none;
@@ -2169,7 +2172,7 @@ input:focus-visible + .photo {
   }
   .card {
     right: max(5rem, env(safe-area-inset-right));
-    max-height: calc(100vh - 1.5rem);
+    max-height: calc(100dvh - 1.5rem);
     translate: 0 -50%;
   }
   .scrim {
@@ -2207,7 +2210,338 @@ input:focus-visible + .photo {
     top: 2%;
   }
   .meme.big img {
-    width: 30vh;
+    width: 30dvh;
+  }
+}
+
+/* Fingers: bigger things to press, and less work for a phone to draw. */
+@media (pointer: coarse) {
+  .bar button {
+    min-height: 2.75rem;
+  }
+  .switch,
+  .plain,
+  .goal-link,
+  .small {
+    min-height: 2.75rem;
+  }
+  .credits {
+    padding-block: 0.4rem;
+  }
+  .live canvas,
+  .flyer img {
+    filter: none;
+  }
+  .live canvas,
+  .pal img {
+    will-change: transform;
+  }
+  .sheet-body,
+  .front,
+  .card {
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
+  }
+}
+
+/* Phones held upright. */
+@media (max-width: 760px) and (max-aspect-ratio: 1/1) {
+  /* The whole skater, board and all, stands clear of the title and the sound button. */
+  .flyer {
+    height: 37dvh;
+    translate: calc(-4vw + var(--px) * 26px) 0;
+  }
+  .pal {
+    top: 17dvh;
+    width: min(20vw, 10dvh);
+  }
+  .pal p {
+    width: 6.4rem;
+    padding: 0.3rem 0.4rem 0.2rem;
+    font-size: 1rem;
+  }
+
+  /* Stays put while the rest scrolls under it, so nothing slides behind the sound button. */
+  .top {
+    position: sticky;
+    top: calc(-1 * max(1.25rem, env(safe-area-inset-top)));
+    z-index: 2;
+    margin: calc(-1 * max(1.25rem, env(safe-area-inset-top))) -1.25rem 0;
+    padding: max(1.25rem, env(safe-area-inset-top)) 1.25rem 0.6rem;
+    background: var(--paint);
+  }
+  .setup {
+    gap: 0.9rem;
+    align-content: start;
+    min-height: 0;
+    padding: 0.2rem 0 0.75rem;
+  }
+  .who-panel,
+  .paper,
+  .you {
+    gap: 0.75rem;
+  }
+  .who-panel h2 {
+    font-size: min(2.1rem, 9vw);
+  }
+  .skater .label {
+    padding-inline: 0.1rem;
+    font-size: min(1.05rem, 4.1vw);
+  }
+  .portrait {
+    aspect-ratio: 1;
+  }
+  .name {
+    font-size: 1.1rem;
+  }
+  .name input {
+    padding-block: 0.35rem;
+  }
+  .paper {
+    padding: 0.9rem 1rem 1rem;
+    box-shadow: 6px 6px 0 rgb(21 18 43 / 0.85);
+  }
+  .paper h2 {
+    font-size: 1.6rem;
+  }
+  .road-card .photo {
+    aspect-ratio: 16 / 10;
+  }
+  .road-note {
+    margin-top: 0.6rem;
+    font-size: 1.1rem;
+  }
+  .paper > .row {
+    flex-wrap: nowrap;
+    gap: 0.6rem;
+  }
+  .plate {
+    font-size: 1.1rem;
+    white-space: nowrap;
+  }
+
+  /* Sheets rise from the bottom edge, the full width of the phone. */
+  .scrim {
+    place-items: end stretch;
+    padding: calc(max(1.25rem, env(safe-area-inset-top)) + 3.6rem) 0 0;
+  }
+  .sheet {
+    width: 100%;
+    border-width: 4px 0 0;
+    border-radius: 1rem 1rem 0 0;
+  }
+  .sheet header {
+    padding: 0.55rem 0.6rem 0.45rem 1.25rem;
+  }
+  .sheet-body {
+    gap: 0.9rem;
+    padding: 1rem 1.25rem max(1.4rem, env(safe-area-inset-bottom));
+  }
+  .sheet .go {
+    justify-self: stretch;
+  }
+  .moments {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .moments span {
+    padding: 0.55rem 0.2rem 0.45rem;
+    text-align: center;
+  }
+}
+
+/* The very smallest phones: all of it a little smaller, rather than squeezed. */
+@media (max-width: 350px) {
+  html {
+    font-size: 86%;
+  }
+  .name input,
+  .invite input {
+    /* Any smaller, and iPhones zoom in on it. */
+    font-size: 16px;
+  }
+}
+@media (max-aspect-ratio: 1/1) and (max-height: 600px) {
+  .pal {
+    display: none;
+  }
+}
+
+/* Small phones held upright: the choice of road and the way on, without scrolling. */
+@media (max-width: 760px) and (max-aspect-ratio: 1/1) and (max-height: 720px) {
+  .setup .paper:not(.room) > h2 {
+    display: none;
+  }
+}
+
+/* Phones on their side: everything on one screen, in two halves. */
+@media (max-height: 480px) {
+  .front {
+    padding-top: max(0.75rem, env(safe-area-inset-top));
+  }
+  .bar button {
+    min-height: 2.4rem;
+    padding: 0.4rem min(0.7rem, 1.4vw);
+    font-size: min(1.05rem, 2.3vw);
+  }
+  .bar .icon {
+    display: none;
+  }
+  .home > .foot {
+    flex-wrap: nowrap;
+    gap: 0.9rem;
+    max-width: 36vw;
+  }
+  .credits {
+    font-size: 0.9rem;
+    line-height: 1.1;
+  }
+  .coffee {
+    white-space: nowrap;
+  }
+  .foot .coffee {
+    gap: 0.4rem;
+    padding: 0.5rem 0.8rem 0.45rem 0.6rem;
+    font-size: 1.05rem;
+  }
+  .pal {
+    bottom: 0;
+    width: 21dvh;
+  }
+  .tools.corner {
+    top: max(0.75rem, env(safe-area-inset-top));
+  }
+
+  .setup {
+    grid-template-columns: 1fr 1.08fr;
+    gap: 1.25rem;
+    align-items: start;
+    min-height: 0;
+    padding: 0.5rem 0.5rem 0.5rem 0;
+  }
+  .who-panel,
+  .paper,
+  .you {
+    gap: 0.6rem;
+  }
+  .who-panel h2,
+  .lobby h2 {
+    font-size: 1.7rem;
+  }
+  .paper {
+    /* Up beside the back button, but not under the sound button. */
+    margin: -3.2rem 3.4rem 0 0;
+  }
+  .paper.room {
+    margin-top: 0;
+  }
+  .setup .paper:not(.room) > h2 {
+    display: none;
+  }
+  .setup .paper:not(.room) {
+    padding: 0.7rem;
+  }
+  .skaters {
+    gap: 0.4rem;
+  }
+  .portrait {
+    aspect-ratio: 1;
+  }
+  .skater .label {
+    padding: 0.25rem 0.1rem 0.15rem;
+    border-top-width: 3px;
+    font-size: min(1rem, 1.9vw);
+  }
+  .name {
+    grid-template-columns: auto 1fr;
+    align-items: center;
+    gap: 0.6rem;
+    font-size: 1rem;
+  }
+  .name input {
+    padding: 0.2rem 0.6rem;
+    border-width: 3px;
+    font-size: 1.1rem;
+  }
+  .road-cards {
+    gap: 0.4rem;
+  }
+  .road-card .photo {
+    aspect-ratio: 16 / 9;
+    border-width: 3px;
+  }
+  .road-card .label {
+    padding-inline: 0;
+    font-size: min(0.95rem, 1.95vw);
+  }
+  .road-note {
+    min-height: 0;
+    margin-top: 0.4rem;
+    font-size: 1rem;
+  }
+  .goal-link {
+    min-height: 0;
+    font-size: 1rem;
+  }
+  .paper > .row {
+    flex-wrap: nowrap;
+  }
+  .paper .switch {
+    gap: 0.4rem;
+    min-height: 2rem;
+    font-size: 1rem;
+  }
+  .paper > .row {
+    gap: 0.3rem;
+  }
+  .turbo {
+    width: 7.6rem;
+    height: 7.6rem;
+    padding-top: 2rem;
+  }
+  .speed {
+    font-size: 1.9rem;
+  }
+  .turbo .icon {
+    width: 1.4rem;
+    height: 1.4rem;
+  }
+  .plate {
+    flex: none;
+    padding-inline: 0.4rem;
+    font-size: min(1rem, 2.1vw);
+    white-space: nowrap;
+  }
+  .setup .paper > .go {
+    padding-block: 0.55rem 0.45rem;
+  }
+
+  /* Beside the skater, whole, whatever the width of the phone. */
+  .card {
+    top: 50%;
+    bottom: auto;
+    left: auto;
+    width: min(25rem, 52vw);
+    max-height: calc(100dvh - 1rem);
+  }
+  .card .switch,
+  .card .plain {
+    min-height: 2.2rem;
+    font-size: min(1.15rem, 2.4vw);
+  }
+  .card .row {
+    flex-wrap: nowrap;
+    gap: 0.6rem;
+  }
+  .sheet header {
+    padding-block: 0.3rem 0.25rem;
+  }
+  .sheet h2 {
+    font-size: 1.6rem;
+  }
+  .sheet-body {
+    gap: 0.8rem;
+    padding-block: 0.8rem 1.1rem;
   }
 }
 

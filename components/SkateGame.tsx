@@ -38,6 +38,8 @@ type Under = "start" | "setup" | "paused" | "over";
 type Screen = Under | SheetName | "loading" | "playing" | "room" | "aside" | "unsupported" | "offline";
 const isSheet = (screen: Screen): screen is SheetName => (SHEETS as readonly string[]).includes(screen);
 
+/** Milliseconds the first screen takes to arrive. */
+const INTRO = 800;
 const BEST_KEY = "horn-ok-skate:best";
 const MAP_KEY = "horn-ok-skate:road";
 const SKATER_KEY = "horn-ok-skate:skater";
@@ -146,6 +148,8 @@ export function SkateGame() {
       const [{ Game }] = await Promise.all([
         import("@/game/engine"),
         document.fonts.load(`40px ${signFont}`).catch(() => null),
+        // Starting it holds up everything else for a moment, so let the title land first.
+        new Promise((landed) => setTimeout(landed, INTRO)),
       ]);
       if (cancelled) return;
 

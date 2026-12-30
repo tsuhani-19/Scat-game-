@@ -144,8 +144,8 @@ game**. It names every author, and the first screen links to it. Skies, ground t
 
 The lettering is Gajraj One and Khand, both free fonts under the SIL Open Font License.
 
-Asha and Riya are made with [MakeHuman](http://www.makehumancommunity.org) and MPFB, whose parts are CC0. `tools/girl/` holds the Blender scripts
+Falani and Dhimkani (`asha` and `riya` in the files) are made with [MakeHuman](http://www.makehumancommunity.org) and MPFB, whose parts are CC0. `tools/girl/` holds the Blender scripts
 that build their `.glb` and `.hair` files in `public/skaters/`.
 
-Kabir, Arjun, everyone's movements and the people on the pavement are from the [Microsoft Rocketbox Avatar Library](https://github.com/microsoft/Microsoft-Rocketbox), used
+Falana and Dhimkana (`kabir` and `arjun` in the files), everyone's movements and the people on the pavement are from the [Microsoft Rocketbox Avatar Library](https://github.com/microsoft/Microsoft-Rocketbox), used
 under the MIT licence. Keep `public/skaters/LICENSE.txt` with them.

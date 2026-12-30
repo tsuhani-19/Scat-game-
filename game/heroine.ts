@@ -36,6 +36,8 @@ export class Heroine {
   private frame = 0;
   private turn = 0;
   private readonly yaw = -2.1;
+  /** Phones and tablets draw a little less, to stay smooth and cool. */
+  private readonly light = matchMedia("(pointer: coarse)").matches;
 
   /** `calm` is for people who ask for less movement. */
   constructor(private readonly canvas: HTMLCanvasElement, private readonly calm: boolean) {
@@ -44,7 +46,7 @@ export class Heroine {
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.sun.castShadow = true;
-    this.sun.shadow.mapSize.set(2048, 2048);
+    this.sun.shadow.mapSize.setScalar(this.light ? 1024 : 2048);
     Object.assign(this.sun.shadow.camera, { left: -1.4, right: 1.4, top: 1.5, bottom: -1.3, near: 0.5, far: 10 });
     this.sun.shadow.bias = -0.0004;
     this.sun.shadow.normalBias = 0.006;
@@ -113,7 +115,7 @@ export class Heroine {
 
   private resize() {
     const { clientWidth: w, clientHeight: h } = this.canvas;
-    const ratio = Math.min(devicePixelRatio, 2);
+    const ratio = Math.min(devicePixelRatio, this.light ? 1.75 : 2);
     if (this.canvas.width !== Math.floor(w * ratio) || this.canvas.height !== Math.floor(h * ratio)) {
       this.renderer.setPixelRatio(ratio);
       this.renderer.setSize(w, h, false);

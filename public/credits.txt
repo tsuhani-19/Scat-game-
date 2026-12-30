@@ -85,7 +85,7 @@ Public domain (CC0) from Poly Haven, https://polyhaven.com
 People
   Skaters, riders and people on the pavement, and the way they walk and stand:
   Microsoft Rocketbox avatars and animations, MIT licence. See /skaters/LICENSE.txt
-  Asha and Riya: made with MakeHuman and MPFB (makehumancommunity.org), CC0.
+  Falani and Dhimkani (asha and riya in the files): made with MakeHuman and MPFB (makehumancommunity.org), CC0.
   Their skin and sweater are by MargaretToigo and their face shapes by Mika Suominen, CC0.
   Their movements are still from Microsoft Rocketbox.
 

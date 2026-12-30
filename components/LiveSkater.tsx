@@ -6,7 +6,9 @@ import type { Person } from "@/game/skaters";
 /** One canvas for as long as the page is open, so coming back to the first screen is instant. */
 let stage: Promise<{ canvas: HTMLCanvasElement; heroine: Heroine }> | null = null;
 function openStage() {
-  stage ??= import("@/game/heroine").then(({ Heroine }) => {
+  // The picture of the skater leaps in first. Setting up 3D meanwhile would make it stutter.
+  const leapt = new Promise((done) => setTimeout(done, 900));
+  stage ??= Promise.all([import("@/game/heroine"), leapt]).then(([{ Heroine }]) => {
     const canvas = document.createElement("canvas");
     return { canvas, heroine: new Heroine(canvas, matchMedia("(prefers-reduced-motion: reduce)").matches) };
   });

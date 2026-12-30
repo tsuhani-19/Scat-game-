@@ -7,10 +7,10 @@ export interface Person {
 }
 
 export const SKATERS: Person[] = [
-  { id: "asha", name: "Asha" },
-  { id: "kabir", name: "Kabir" },
-  { id: "riya", name: "Riya" },
-  { id: "arjun", name: "Arjun" },
+  { id: "asha", name: "Falani" },
+  { id: "kabir", name: "Falana" },
+  { id: "riya", name: "Dhimkani" },
+  { id: "arjun", name: "Dhimkana" },
 ];
 
 /** The women are modelled in finer detail, with every hair drawn. This is how each is coloured. */
