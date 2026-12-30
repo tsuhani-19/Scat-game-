@@ -26,12 +26,12 @@ import {
   type VehicleKind,
 } from "./planner.ts";
 import { RAMP_LENGTH, RAMP_RISE, buildHazards, buildPickups, type PropKind } from "./props.ts";
-import { Chooser, Voice, type Moment } from "./memes.ts";
+import { Chooser, type Moment, type Sticker } from "./memes.ts";
 import type { Move } from "./race.ts";
 import { ALL_TRICKS, Rival, finishLine } from "./rival.ts";
 import { Skater } from "./skater.ts";
 import { Film, untone } from "./film.ts";
-import type { Clip } from "./flight.ts";
+import type { Clip, Slot } from "./ownSound.ts";
 import { Drift, Kites, Flashes, Flock, Splashes, Storm } from "./life.ts";
 import { GROUND_TRICKS, RAMP_TRICKS, type Trick } from "./tricks.ts";
 import { Particles } from "./particles.ts";
@@ -96,8 +96,10 @@ export interface Result {
 export interface GameEvents {
   onHud(hud: Hud): void;
   onPop(text: string, points: number): void;
-  /** The skater says something. */
-  onLine(caption: string): void;
+  /** A jump begins, ends or is cut short. The page plays the song for it, and says whether it could. */
+  onFlight(step: "up" | "down" | "stop"): boolean;
+  /** Something funny happened. `big` ones are for crashes. */
+  onMeme(sticker: Sticker, text: string, big: boolean): void;
   onOver(result: Result): void;
   /** How much of a road has loaded, 0 to 1, then null once it is ready. */
   onLoad(share: number | null): void;
@@ -205,8 +207,8 @@ export class Game {
   private race: { length: number; offAt: number; lastCallAt: number; over: boolean } | null = null;
   private line: THREE.Group | null = null;
   private readonly sound = new Sound();
-  private readonly voice = new Voice();
   private readonly chooser = new Chooser();
+  private stickers = true;
   private muted = false;
   /** Already cheered for going flat out. */
   private flatOut = false;
@@ -315,7 +317,10 @@ export class Game {
   private menuView = 1;
   private baseFov = 56;
   /** Where the menu panel starts, as a share of the screen height. */
-  private menuTop = 0.5;
+  /** The part of the picture a menu leaves free: from the left, and from the top. */
+  private free = { across: 1, down: 1 };
+  /** The poster hides the road, so there is nothing to draw. */
+  private covered = true;
   private shake = 0;
   private disposed = false;
 
@@ -418,6 +423,7 @@ export class Game {
       this.tune();
       this.last = 0;
       this.events.onLoad(null);
+      this.sound.setRoad(map.id);
     } catch (error) {
       if (!current()) return;
       this.wanted = "";
@@ -644,7 +650,6 @@ export class Game {
     if (!this.ready()) return false;
     this.race = null;
     this.sound.unlock();
-    this.voice.unlock();
     this.reset();
     this.mode = "playing";
     this.sendHud();
@@ -728,8 +733,7 @@ export class Game {
     this.overSent = false;
     this.closeSide = [-9, -9];
     this.flatOut = false;
-    this.sound.hush();
-    this.voice.hush();
+    this.endFlightSong();
     this.skater.reset();
   }
 
@@ -778,7 +782,6 @@ export class Game {
     this.trick = next;
     this.trickLasts = Math.min(next.time, left);
     this.trickTime = 0;
-    this.sound.spin();
     return true;
   }
 
@@ -797,7 +800,6 @@ export class Game {
   /** On a phone one tap does the useful thing: a push, or a trick in the air. */
   tap() {
     if (this.skipFall()) return;
-    this.voice.unlock();
     if (this.airTime >= 0) this.flip();
     else this.push();
   }
@@ -810,25 +812,28 @@ export class Game {
     this.stats.turbos++;
     this.punch = 1;
     this.shake = Math.max(this.shake, 0.5);
-    this.sound.turbo();
     this.events.onPop("Turbo", 0);
     this.react("turbo");
     return true;
   }
 
-  /** Tells the camera how much of the screen the menu leaves free. */
-  setMenuTop(share: number) {
-    this.menuTop = THREE.MathUtils.clamp(share, 0.2, 1);
+  /** Tells the camera where the menu is not, as shares of the screen from the left and the top. */
+  setFree(across: number, down: number) {
+    this.free = { across: THREE.MathUtils.clamp(across, 0.4, 1), down: THREE.MathUtils.clamp(down, 0.2, 1) };
+  }
+
+  /** While something covers the whole road, nothing is drawn, which keeps menus quick and laptops cool. */
+  cover(on: boolean) {
+    if (this.covered && !on) {
+      this.last = 0;
+      this.settling = Math.max(this.settling, 90);
+    }
+    this.covered = on;
   }
 
   /** Changes who is skating. Resolves once their model has loaded. */
   setSkater(person: Person) {
     return this.skater.wear(person);
-  }
-
-  /** Plays a little fanfare. */
-  cheer() {
-    this.sound.goal();
   }
 
   pause() {
@@ -837,8 +842,7 @@ export class Game {
     this.mode = "paused";
     this.pushHeld = this.brakeHeld = false;
     this.sound.rolling(0, 0);
-    this.sound.hush();
-    this.voice.hush();
+    this.endFlightSong();
     return true;
   }
 
@@ -847,48 +851,62 @@ export class Game {
       this.sound.unlock();
       this.mode = "playing";
       // Paused in the middle of a flight.
-      if (this.soaring()) this.sound.fly();
+      if (this.airTime >= 0) this.startFlightSong();
     }
   }
 
   setMuted(muted: boolean) {
     this.muted = muted;
     this.sound.setMuted(muted);
-    if (muted) this.voice.hush();
   }
 
-  /** The player's own song for flying off ramps. */
-  setSong(clip: Clip | null) {
-    this.sound.setSong(clip);
+  /** Music or a sound of the player's own. */
+  setSong(slot: Slot, clip: Clip | null) {
+    this.sound.setSong(slot, clip);
   }
 
-  /** Lets the player hear, from the menu, what a flight will sound like. `play` can wait for a song that is still being read. */
-  tryFlight(play = true) {
+  /** Lets the player hear their own song from the menu. Call it from a click, even if the song is still being read. */
+  trySong(slot: Slot | null) {
     this.sound.unlock();
     this.sound.endSong();
-    if (play && this.sound.fly()) this.sound.fadeSong();
+    if (slot && this.sound.sing(slot)) this.sound.fadeSong();
   }
 
-  stopFlight() {
+  stopSong() {
     this.sound.endSong();
   }
 
-  /** Turns the funny sounds and lines on or off. */
+  /** Turns the stickers on or off. */
   setMemes(on: boolean) {
-    this.sound.funny = on;
-    if (on) return;
-    this.sound.hush();
-    this.voice.hush();
+    this.stickers = on;
   }
 
-  /** The skater may have something to say about this. */
+  /** The one sound of a jump: the player's own song if they chose one, or else the video the page shows. */
+  private startFlightSong() {
+    const playing = this.sound.keepSong("fly") || this.sound.sing("fly") || this.events.onFlight("up");
+    if (playing) this.sound.duck(true);
+  }
+
+  private endFlightSong() {
+    this.sound.endSong();
+    this.events.onFlight("stop");
+    this.sound.duck(false);
+  }
+
+  /** The page's song has finished its line, so the road can be heard again. */
+  flightSongOver() {
+    if (!this.sound.singing) this.sound.duck(false);
+  }
+
+  /** Slaps a joke on this moment, if there has been a break since the last one. */
   private react(moment: Moment, cause?: CrashCause) {
-    if (!this.sound.funny) return;
-    const line = this.chooser.pick(moment, performance.now() / 1000, cause);
-    if (!line) return;
-    this.events.onLine(line[1]);
-    // The crash itself comes first.
-    if (!this.muted) this.voice.say(line[0], moment === "crash", moment === "crash" ? 0.55 : 0.1);
+    const own = moment === "crash" && this.sound.sing("crash");
+    if (own) this.sound.fadeSong();
+    if (!this.stickers) return;
+    const meme = this.chooser.pick(moment, performance.now() / 1000, cause);
+    if (!meme) return;
+    // The player's own sound does the talking.
+    this.events.onMeme(meme.sticker, own ? "" : meme.text, moment === "crash");
   }
 
   dispose() {
@@ -896,7 +914,6 @@ export class Game {
     cancelAnimationFrame(this.frame);
     window.removeEventListener("resize", this.resize);
     this.sound.dispose();
-    this.voice.hush();
     this.scene.traverse((o) => {
       if (!(o instanceof THREE.Mesh)) return;
       o.geometry.dispose();
@@ -917,7 +934,7 @@ export class Game {
   private loop = (now: number) => {
     if (this.disposed) return;
     this.frame = requestAnimationFrame(this.loop);
-    if (!this.world) return;
+    if (!this.world || this.covered) return;
     const real = this.last ? (now - this.last) / 1000 : 0;
     this.last = now;
     this.easeQuality(real);
@@ -1017,7 +1034,7 @@ export class Game {
         if (this.airTime >= this.airLength) this.land();
       } else if (this.time - this.jumpQueuedAt < 0.14) {
         this.takeOff(JUMP_TIME, JUMP_HEIGHT);
-        if (live) this.sound.jump();
+        if (this.mode === "playing") this.startFlightSong();
       }
       if (this.multiplier > 1 && this.time > this.comboUntil) this.multiplier = 1;
 
@@ -1070,13 +1087,14 @@ export class Game {
     const now = performance.now();
     const there = this.s >= race.length;
     if (!there && (race.lastCallAt === 0 || now < race.lastCallAt)) return;
+    const won = there && this.raceHud()?.place === 1;
     race.over = true;
     if (this.mode === "crashed") this.getUp();
     // They ride on by themselves behind the results.
     this.mode = "demo";
     this.turboUntil = 0;
     this.sound.rolling(0, 0);
-    if (there) this.sound.goal();
+    this.react(won ? "win" : "lose");
     this.events.onRaceEnd(there ? Math.max(1, Math.round(now - race.offAt)) : 0, Math.floor(Math.min(this.s, race.length)), this.stats.coins);
   }
 
@@ -1112,7 +1130,6 @@ export class Game {
       // The speed comes while the foot is on the road.
       if (before < PUSH_TIME * 0.25 && this.pushTime >= PUSH_TIME * 0.25) {
         this.sound.push();
-        if (live) this.sound.rev((this.pace - PACE_MIN) / (PACE_MAX - PACE_MIN));
       }
       if (this.pushTime > PUSH_TIME * 0.25 && this.pushTime < PUSH_TIME * 0.65) {
         this.pace += (PUSH_GAIN / (PUSH_TIME * 0.4)) * dt;
@@ -1128,7 +1145,6 @@ export class Game {
     // Holding the key stops just short of the very top.
     if (!this.flatOut && live && this.mode === "playing" && this.pace > PACE_MAX - PUSH_GAIN * 0.6) {
       this.flatOut = true;
-      this.sound.dhol();
       this.react("speed");
     } else if (this.pace < 1.2) this.flatOut = false;
   }
@@ -1167,7 +1183,13 @@ export class Game {
 
     const sliding = inside && this.cornering === "turned" && into < corner.length * 0.86;
     const slide = sliding ? corner.side : 0;
-    if (sliding && this.slide === 0 && live) this.sound.skid();
+    if (sliding && this.slide === 0 && live) {
+      this.sound.skid();
+      if (this.mode === "playing" && !this.sound.singing) {
+        if (this.sound.sing("turn")) this.sound.fadeSong();
+        else this.react("turn");
+      }
+    }
     this.slide += THREE.MathUtils.clamp(slide - this.slide, -dt * 5, dt * 5);
 
     if (into > corner.length && this.cornering !== "ahead" && this.planner.corners.length > 1) {
@@ -1242,13 +1264,17 @@ export class Game {
     this.airTime = -1;
     this.airFrom = 0;
     this.trickTime = -1;
-    if (high) this.sound.fadeSong();
-    if (this.mode === "playing") this.sound.land();
+    if (this.mode === "playing") {
+      this.sound.fadeSong();
+      this.events.onFlight("down");
+      this.sound.land();
+    }
     const done = this.tricksInAir;
     if (done.length && this.mode === "playing") {
       const points = done.reduce((sum, trick) => sum + trick.points, 0) * done.length;
       this.thrill(done.map(({ name }) => name).join(" + "), points);
       this.fuel = Math.min(1, this.fuel + 0.06 * done.length);
+      if (high) this.react("trick");
     }
     this.tricksInAir = [];
     // Coming down from a height, everything jumps.
@@ -1385,7 +1411,7 @@ export class Game {
     const eta = -entry.z / (speed * entry.item.k);
     if (inTheWay && !entry.honked && eta > 0.35 && eta < 1.15) {
       entry.honked = true;
-      this.sound.horn(kind);
+      this.sound.horn(kind, dx * 0.4);
       if (entry.mesh && kind !== "camel") this.flashes.flash(entry.mesh, w, kind === "truck" ? 1.05 : 0.82);
     }
 
@@ -1401,7 +1427,6 @@ export class Game {
         if (this.sinceBullet > BULLET_REST && !this.calm && !this.race && TOSS[kind][0] > 1) {
           this.bullet = BULLET_TIME * 1.6;
           this.sinceBullet = 0;
-          this.sound.slow();
         }
         this.sound.bump();
         this.burst(new THREE.Vector3(this.x + dx * 0.5, 0.7, -0.6), 34, DUST.spark, 1.6);
@@ -1417,7 +1442,7 @@ export class Game {
       if (Math.abs(dx) < w / 2 + 1.5 && y < h) {
         // Its wind catches the rider.
         const size = THREE.MathUtils.clamp((SIZE[kind].len - 2) / 8, 0, 1);
-        this.sound.whoosh(size);
+        this.sound.whoosh(kind, dx * 0.4);
         this.shake = Math.max(this.shake, 0.18 + size * 0.22);
         this.burst(new THREE.Vector3(x - Math.sign(dx) * w * 0.5, 0.15, 0.2), 3 + Math.round(size * 5), this.dust());
       }
@@ -1430,11 +1455,10 @@ export class Game {
         if (this.sinceBullet > BULLET_REST && !this.calm && !this.race) {
           this.bullet = BULLET_TIME;
           this.sinceBullet = 0;
-          this.sound.slow();
         }
-        this.thrill("Squeezed through", 100);
+        this.thrill("Squeezed through", 100, true);
       } else if (this.time - entry.threatAt < 0.32) {
-        this.thrill("Close one", 50);
+        this.thrill("Close one", 50, Math.random() < 0.3);
       }
     }
   }
@@ -1480,17 +1504,12 @@ export class Game {
       // Swing out over the middle of the road, where there is most room.
       this.orbitSide = Math.abs(this.x) > 0.3 ? (this.x > 0 ? -1 : 1) : Math.random() < 0.5 ? -1 : 1;
       if (this.mode !== "playing") return;
-      const singing = this.sound.fly();
-      if (!this.calm && !this.race && !singing) this.sound.slow();
+      this.startFlightSong();
       this.burst(new THREE.Vector3(this.x, RAMP_RISE, 0.3), 14, DUST.spark);
       this.stats.ramps++;
       this.fuel = Math.min(1, this.fuel + 0.15);
       this.events.onPop("Big air", 0);
-      // Nothing else plays over the song.
-      if (!singing) {
-        this.sound.launch();
-        this.react("ramp");
-      }
+      this.react("ramp");
     }
   }
 
@@ -1535,8 +1554,8 @@ export class Game {
       if (this.time > this.turboUntil) this.fuel = Math.min(1, this.fuel + 0.02);
       this.score += 10 * this.multiplier;
       this.sound.coin(this.coinStreak);
+      if (this.coinStreak === 14) this.react("rich");
     } else {
-      this.sound.power();
       if (kind === "helmet") {
         this.helmet = true;
         this.skater.setHelmet(true);
@@ -1554,14 +1573,14 @@ export class Game {
     }
   }
 
-  private thrill(text: string, points: number) {
+  private thrill(text: string, points: number, near = false) {
     const earned = points * this.multiplier;
     this.score += earned;
     this.fuel = Math.min(1, this.fuel + 0.09);
     this.multiplier = Math.min(5, this.multiplier + 1);
     this.comboUntil = this.time + COMBO_TIME;
-    this.sound.thrill();
     this.events.onPop(text, earned);
+    if (near) this.react("close");
   }
 
   private hit(cause: CrashCause, dx = 0) {
@@ -1588,9 +1607,9 @@ export class Game {
     // They will be up again in a moment, so the camera stays behind them.
     if (this.race) this.orbitRoom = 0;
     this.sound.rolling(0, 0);
-    this.sound.endSong();
+    this.endFlightSong();
     this.sound.crash();
-    this.sound.mourn();
+    if (cause !== "pothole" && cause !== "breaker" && cause !== "camel") this.sound.glass();
     this.react("crash", cause);
     this.burst(at.clone().setZ(-0.3), 70, DUST.spark, 1.9);
     this.burst(at.setY(0.2), 40, this.dust(), 1.5);
@@ -1687,7 +1706,7 @@ export class Game {
     this.splashes?.update(dt, this.s);
     this.kites?.update(this.s, clock.value);
     this.leaves?.update(this.s, clock.value);
-    if (this.flock?.update(dt, this.s, speed, this.time) && this.mode === "playing") this.sound.flutter();
+    this.flock?.update(dt, this.s, speed, this.time);
     if (this.storm) {
       const glow = this.storm.update(dt, () => this.mode === "playing" && this.sound.thunder());
       this.scene.environmentIntensity = this.map.light.sky * (1 + glow * 1.6);
@@ -1767,8 +1786,7 @@ export class Game {
   private aimCamera(dt: number) {
     const { camera } = this;
     const playing = this.mode === "playing";
-    // Behind a menu the picture slides up and widens, so the skater and the
-    // street both fit above the panel.
+    // Next to a menu the picture slides over, so the skater is not behind it.
     const narrow = camera.aspect < 1;
     const shift = playing || (this.mode === "crashed" && !this.overSent) ? 0 : 1;
     this.menuView = this.calm ? shift : THREE.MathUtils.damp(this.menuView, shift, 6, dt);
@@ -1799,15 +1817,17 @@ export class Game {
     const width = this.canvas.clientWidth;
     const height = this.canvas.clientHeight;
     if (!width || !height) return;
-    // Slide the picture so the skater's feet rest just above the panel, and
-    // widen it when there is little room, so the street still shows.
+    // Slide the picture so the skater is seen beside the menu, or just above it,
+    // and widen it when there is little room, so the street still shows.
     camera.clearViewOffset();
     camera.updateMatrixWorld();
     const feet = (1 - new THREE.Vector3(x, 0, 0.6 + (this.mode === "crashed" ? this.skater.root.position.z : 0)).project(camera).y) / 2;
-    const wide = THREE.MathUtils.clamp(0.72 / this.menuTop, 1, narrow ? 1.7 : 1.5);
+    const { across, down } = this.free;
+    const wide = THREE.MathUtils.clamp(0.72 / down, 1, narrow ? 1.7 : 1.5);
     const zoom = THREE.MathUtils.lerp(1, wide, this.menuView);
-    const up = this.menuView * (feet - wide * (this.menuTop - 0.025));
-    camera.setViewOffset(width, height, (width * (1 - zoom)) / 2, up * height, width * zoom, height * zoom);
+    const up = down < 1 ? this.menuView * (feet - wide * (down - 0.025)) : 0;
+    const aside = this.menuView * (1 - across) * 0.5;
+    camera.setViewOffset(width, height, width * ((1 - zoom) / 2 + aside), up * height, width * zoom, height * zoom);
   }
 
   /** Swings the camera out to the side: round a rider in flight, or down low beside a fall. */

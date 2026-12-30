@@ -15,7 +15,7 @@ const SHADE_NEAR = 40;
 /** Another player, drawn where they say they are. */
 export class Rival {
   readonly root = new THREE.Group();
-  private readonly skater = new Skater(true);
+  private readonly skater = new Skater("guest");
   private readonly tag: THREE.Sprite;
   private move: Move | null = null;
   private age = 0;

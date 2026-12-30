@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
-import { forgetSong, loadSong, saveSong, type SavedSong } from "@/components/songStore";
+import { forgetSound, loadSound, saveSound, type SavedSound } from "@/components/ownSoundStore";
 import type { Game } from "@/game/engine";
-import { cut, latest, LONGEST, MOST } from "@/game/flight";
+import { cut, latest, LONGEST, MOST, type Slot } from "@/game/ownSound";
 
-export type SongTrouble = "big" | "long" | "unreadable" | "unsaved";
+export type SoundTrouble = "big" | "long" | "unreadable" | "unsaved";
 
 /** Finds out how long a song is without unpacking it, which takes a lot of memory. */
 function lengthOf(file: Blob) {
@@ -23,11 +23,11 @@ function lengthOf(file: Blob) {
 
 const unpack = async (file: Blob) => new OfflineAudioContext(2, 1, 44100).decodeAudioData(await file.arrayBuffer());
 
-/** The song that plays while the skater flies. It never leaves this device. */
-export function useFlightSong(gameRef: RefObject<Game | null>, awake: boolean) {
-  const [song, setSong] = useState<SavedSong | null>(null);
+/** A sound of the player's own for one moment of the game. It never leaves this device. */
+export function useOwnSound(slot: Slot, gameRef: RefObject<Game | null>, awake: boolean) {
+  const [song, setSong] = useState<SavedSound | null>(null);
   const [busy, setBusy] = useState(false);
-  const [trouble, setTrouble] = useState<SongTrouble | null>(null);
+  const [trouble, setTrouble] = useState<SoundTrouble | null>(null);
   /** The whole song, while its screen is open. */
   const whole = useRef<AudioBuffer | null>(null);
   /** Goes up with each change, so a slow one cannot undo a later one. */
@@ -37,22 +37,22 @@ export function useFlightSong(gameRef: RefObject<Game | null>, awake: boolean) {
     if (!awake) return;
     const mine = turn.current;
     // Without storage there is simply no song yet.
-    loadSong().then((saved) => {
+    loadSound(slot).then((saved) => {
       if (!saved || turn.current !== mine) return;
       setSong(saved);
-      gameRef.current?.setSong(saved.clip);
+      gameRef.current?.setSong(slot, saved.clip);
     }, () => {});
-  }, [awake, gameRef]);
+  }, [awake, gameRef, slot]);
 
-  const use = useCallback((next: SavedSong) => {
+  const use = useCallback((next: SavedSound) => {
     setSong(next);
-    gameRef.current?.setSong(next.clip);
-    gameRef.current?.tryFlight();
+    gameRef.current?.setSong(slot, next.clip);
+    gameRef.current?.trySong(slot);
     const mine = turn.current;
-    saveSong(next).catch(() => {
+    saveSound(slot, next).catch(() => {
       if (turn.current === mine) setTrouble("unsaved");
     });
-  }, [gameRef]);
+  }, [gameRef, slot]);
 
   /** Runs a slow step, unless another one overtakes it. */
   const attempt = useCallback(async (work: (current: () => boolean) => Promise<void>) => {
@@ -84,7 +84,7 @@ export function useFlightSong(gameRef: RefObject<Game | null>, awake: boolean) {
 
   const startAt = useCallback((from: number) => {
     if (!song) return;
-    gameRef.current?.tryFlight(false);
+    gameRef.current?.trySong(null);
     return attempt(async (current) => {
       const buffer = (whole.current ??= await unpack(song.file));
       if (!current()) return;
@@ -99,24 +99,24 @@ export function useFlightSong(gameRef: RefObject<Game | null>, awake: boolean) {
     setSong(null);
     setBusy(false);
     setTrouble(null);
-    gameRef.current?.setSong(null);
-    forgetSong().catch(() => {});
-  }, [gameRef]);
+    gameRef.current?.setSong(slot, null);
+    forgetSound(slot).catch(() => {});
+  }, [gameRef, slot]);
 
   /** Lets go of the whole song, which is large, and stops it. */
   const close = useCallback(() => {
     whole.current = null;
     setTrouble(null);
-    gameRef.current?.stopFlight();
+    gameRef.current?.stopSong();
   }, [gameRef]);
 
-  const listen = useCallback(() => gameRef.current?.tryFlight(), [gameRef]);
+  const listen = useCallback(() => gameRef.current?.trySong(slot), [gameRef, slot]);
   /** Phones only allow sound that a tap has asked for, so ask before the file picker opens. */
-  const hush = useCallback(() => gameRef.current?.tryFlight(false), [gameRef]);
+  const hush = useCallback(() => gameRef.current?.trySong(null), [gameRef]);
 
   return { song, busy, trouble, choose, startAt, listen, hush, remove, close };
 }
 
-export type FlightSong = ReturnType<typeof useFlightSong>;
+export type OwnSound = ReturnType<typeof useOwnSound>;
 
 const sidesOf = (buffer: AudioBuffer) => Array.from({ length: buffer.numberOfChannels }, (_, i) => buffer.getChannelData(i));

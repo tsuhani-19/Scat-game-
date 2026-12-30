@@ -1,7 +1,7 @@
-import type { Clip } from "@/game/flight";
+import type { Clip, Slot } from "@/game/ownSound";
 
-/** A song as it is kept: the part that plays, and the file, so another part can be chosen later. */
-export interface SavedSong {
+/** A song or sound as it is kept: the part that plays, and the file, so another part can be chosen later. */
+export interface SavedSound {
   name: string;
   file: Blob;
   from: number;
@@ -9,7 +9,7 @@ export interface SavedSong {
   clip: Clip;
 }
 
-const KEY = "flight";
+const KEYS: Record<Slot, string> = { fly: "flight", turn: "turn", crash: "crash" };
 
 function withStore<T>(mode: IDBTransactionMode, work: (store: IDBObjectStore) => IDBRequest<T>) {
   return new Promise<T>((resolve, reject) => {
@@ -32,6 +32,6 @@ function withStore<T>(mode: IDBTransactionMode, work: (store: IDBObjectStore) =>
   });
 }
 
-export const loadSong = () => withStore<SavedSong | undefined>("readonly", (store) => store.get(KEY));
-export const saveSong = (song: SavedSong) => withStore("readwrite", (store) => store.put(song, KEY));
-export const forgetSong = () => withStore("readwrite", (store) => store.delete(KEY));
+export const loadSound = (slot: Slot) => withStore<SavedSound | undefined>("readonly", (store) => store.get(KEYS[slot]));
+export const saveSound = (slot: Slot, sound: SavedSound) => withStore("readwrite", (store) => store.put(sound, KEYS[slot]));
+export const forgetSound = (slot: Slot) => withStore("readwrite", (store) => store.delete(KEYS[slot]));

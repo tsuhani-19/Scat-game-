@@ -1,9 +1,12 @@
 import type { Metadata, Viewport } from "next";
-import { Baloo_2, Shrikhand } from "next/font/google";
+import { Gajraj_One, Khand, Shrikhand } from "next/font/google";
 import "./globals.css";
 
-const sign = Shrikhand({ variable: "--font-sign", weight: "400", subsets: ["latin"] });
-const text = Baloo_2({ variable: "--font-text", subsets: ["latin"] });
+/** Drawn after the lettering painted on Indian walls and trucks. */
+const sign = Gajraj_One({ variable: "--font-sign", weight: "400", subsets: ["latin"] });
+const text = Khand({ variable: "--font-text", weight: ["500", "600", "700"], subsets: ["latin"] });
+/** Only for the shop signs in the street. */
+const shop = Shrikhand({ variable: "--font-shop", weight: "400", subsets: ["latin"], preload: false });
 
 export const metadata: Metadata = {
   title: "Horn OK Skate: a free street skating game",
@@ -15,12 +18,12 @@ export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
   viewportFit: "cover",
-  themeColor: "#3fb4cf",
+  themeColor: "#15122b",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
-    <html lang="en" className={`${sign.variable} ${text.variable}`}>
+    <html lang="en" className={`${sign.variable} ${text.variable} ${shop.variable}`}>
       <body>{children}</body>
     </html>
   );

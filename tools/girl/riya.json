@@ -1,0 +1,24 @@
+{
+ "skin": "toigo_light_skin_with_natural_makeup",
+ "clothes": [
+  "female_casualsuit01",
+  "toigo_fisherman_sweater",
+  "shoes05"
+ ],
+ "trousers_only": [
+  "female_casualsuit01"
+ ],
+ "undyed": [
+  "toigo_fisherman_sweater"
+ ],
+ "brows": "eyebrows/eyebrow010/eyebrow010.mhclo",
+ "lashes": "eyelashes/eyelashes02/eyelashes02.mhclo",
+ "height": 168,
+ "hair": {
+  "length": 50,
+  "strands": 14000,
+  "guides": 520,
+  "part": -1.5,
+  "wave": 1.0
+ }
+}

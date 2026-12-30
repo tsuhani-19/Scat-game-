@@ -15,18 +15,12 @@ export function SkaterPicker({ person, onPick, names, onRename }: {
       <fieldset className="skaters">
         <legend className="sr-only">Choose your skater</legend>
         {SKATERS.map((p) => (
-          <label key={p.id} className="skater">
-            <span className="disc">
-              <input
-                type="radio"
-                name="skater"
-                value={p.id}
-                checked={p.id === person.id}
-                onChange={() => onPick(p)}
-              />
-              <span className="face" style={{ backgroundImage: `url(${BASE}/skaters/${p.id}.webp)` }} />
+          <label key={p.id} className="skater" data-skater={p.id}>
+            <input type="radio" name="skater" value={p.id} checked={p.id === person.id} onChange={() => onPick(p)} />
+            <span className="photo">
+              <span className="portrait" style={{ "--face": `url(${BASE}/poster/who-${p.id}.webp)` } as React.CSSProperties} />
+              <span className="label">{names[p.id].trim() || p.name}</span>
             </span>
-            <span className="called">{names[p.id].trim() || p.name}</span>
           </label>
         ))}
       </fieldset>

@@ -1,34 +1,115 @@
-import { HEARD, type Clip } from "./flight.ts";
+import { BASE } from "./base.ts";
+import { HEARD, type Clip, type Slot } from "./ownSound.ts";
 import type { VehicleKind } from "./planner.ts";
+import { AIR, FX, PIP, type Fx } from "./soundBank.ts";
 
-/** Two notes per horn, plus how long it sounds. Bigger vehicles are lower. */
-const HORNS: Record<VehicleKind, [number, number, number]> = {
-  bus: [185, 233, 0.55],
-  truck: [147, 220, 0.6],
-  car: [392, 494, 0.28],
-  taxi: [370, 466, 0.28],
-  jeep: [330, 415, 0.3],
-  tractor: [196, 247, 0.5],
-  // A bell, not a horn.
-  camel: [1175, 1568, 0.22],
-  auto: [523, 587, 0.2],
-  scooter: [659, 698, 0.16],
+/** How loud the road is. */
+const LOUDNESS = 1.1;
+/** Recordings are kept at this rate: enough for all of them, and light on memory. */
+const RATE = 32000;
+
+const HORNS: Record<VehicleKind, readonly Fx[]> = {
+  bus: ["horn_bus"],
+  truck: ["horn_truck"],
+  car: ["horn_car1", "horn_car2", "horn_car3", "horn_car4"],
+  taxi: ["horn_taxi"],
+  jeep: ["horn_car3", "horn_car4"],
+  tractor: ["horn_tractor"],
+  // Bells, not a horn.
+  camel: ["horn_camel"],
+  auto: ["horn_auto"],
+  scooter: ["horn_scooter"],
 };
 
-/** All sound is synthesised, so there are no audio files to load. The one exception is a song the player picks for flying. */
+const PASSING: Record<VehicleKind, Fx> = {
+  bus: "pass_big",
+  truck: "pass_truck",
+  tractor: "pass_truck",
+  car: "pass_car",
+  taxi: "pass_car",
+  jeep: "pass_car",
+  auto: "pass_moto",
+  scooter: "pass_scooter",
+  camel: "pass_scooter",
+};
+
+/** A file of recordings. `shift` is how late this browser starts it, in seconds. */
+interface Bank {
+  buffer: AudioBuffer;
+  shift: number;
+}
+
+interface HitOptions {
+  /** Seconds to wait. */
+  at?: number;
+  volume?: number;
+  /** 1 is as recorded. Higher is faster and higher. */
+  rate?: number;
+  /** -1 is hard left, 1 hard right. */
+  side?: number;
+}
+
+const any = <T>(list: readonly T[]) => list[Math.floor(Math.random() * list.length)];
+const about = (rate: number, by = 0.06) => rate * (1 + (Math.random() * 2 - 1) * by);
+
+async function download(file: string): Promise<AudioBuffer> {
+  for (let tries = 1; ; tries++) {
+    try {
+      const reply = await fetch(`${BASE}/sounds/${file}.mp3`);
+      if (!reply.ok) throw new Error(`${file}: ${reply.status}`);
+      return await new OfflineAudioContext(1, 1, RATE).decodeAudioData(await reply.arrayBuffer());
+    } catch (error) {
+      // Phones often drop a download or two.
+      if (tries === 3) throw error;
+      await new Promise((again) => setTimeout(again, 800 * tries));
+    }
+  }
+}
+
+/** Finds the pip at the start, which says how late the file begins. */
+function line(buffer: AudioBuffer): Bank {
+  const wave = buffer.getChannelData(0);
+  const end = Math.min(wave.length, buffer.sampleRate * 0.28);
+  for (let i = 0; i < end; i++) if (Math.abs(wave[i]) > 0.3) return { buffer, shift: i / buffer.sampleRate - PIP };
+  return { buffer, shift: 0 };
+}
+
+/** The sounds of the road, and the song of a jump. All of it is recorded on real streets, and quiet until its file has arrived. */
 export class Sound {
   private ctx: AudioContext | null = null;
+  /** Everything passes through here on its way out, so it can be muted. */
   private out: GainNode | null = null;
-  private roll: { gain: GainNode; filter: BiquadFilterNode } | null = null;
-  private noise: AudioBuffer | null = null;
+  private mix: GainNode | null = null;
+  private roll: { source: AudioBufferSourceNode; gain: GainNode } | null = null;
+  private air: { source: AudioBufferSourceNode; gain: GainNode } | null = null;
   private muted = false;
-  /** The funny sounds go through here, so a new run can cut them short. */
-  private stage: GainNode | null = null;
-  /** Whether to use the funny sounds. */
-  funny = true;
-  private song: { buffer: AudioBuffer; gain: number } | null = null;
-  /** The song, while it plays. */
-  private flight: { source: AudioBufferSourceNode; gain: GainNode; since: number } | null = null;
+  private gone = false;
+  private fx: Bank | null = null;
+  private road: keyof typeof AIR | null = null;
+  private roadAir: { road: keyof typeof AIR; buffer: AudioBuffer } | null = null;
+  /** Songs the player picked. */
+  private readonly songs: Partial<Record<Slot, { buffer: AudioBuffer; gain: number }>> = {};
+  /** The song that is playing. */
+  private song: { source: AudioBufferSourceNode; gain: GainNode; level: number; slot: Slot; until: number } | null = null;
+
+  constructor() {
+    download("fx").then((buffer) => {
+      this.fx = line(buffer);
+      this.startRolling();
+    }, this.shrug);
+    if (typeof document !== "undefined") document.addEventListener("visibilitychange", this.onVisibility);
+  }
+
+  /** The game plays on in silence. */
+  private readonly shrug = (error: unknown) => {
+    if (!this.gone) console.warn("A sound did not download.", error);
+  };
+
+  /** No traffic noise from a tab nobody is looking at. */
+  private readonly onVisibility = () => {
+    if (document.hidden) void this.ctx?.suspend();
+    else void this.ctx?.resume();
+  };
 
   /** Browsers only allow audio after a tap or key press, so call this from one. */
   unlock() {
@@ -39,296 +120,220 @@ export class Sound {
     if (typeof AudioContext === "undefined") return;
     const ctx = new AudioContext();
     const out = ctx.createGain();
-    out.gain.value = this.muted ? 0 : 0.6;
+    out.gain.value = this.muted ? 0 : 1;
     out.connect(ctx.destination);
-
-    const noise = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate);
-    const data = noise.getChannelData(0);
-    for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
-
-    // Wheels on tarmac.
-    const source = ctx.createBufferSource();
-    source.buffer = noise;
-    source.loop = true;
-    const filter = ctx.createBiquadFilter();
-    filter.type = "bandpass";
-    filter.Q.value = 0.8;
-    const gain = ctx.createGain();
-    gain.gain.value = 0;
-    source.connect(filter).connect(gain).connect(out);
-    source.start();
-
+    // Keeps a crash and a horn together from breaking up.
+    const limit = ctx.createDynamicsCompressor();
+    limit.threshold.value = -9;
+    limit.knee.value = 6;
+    limit.ratio.value = 14;
+    limit.attack.value = 0.002;
+    limit.release.value = 0.16;
+    limit.connect(out);
+    const mix = ctx.createGain();
+    mix.gain.value = LOUDNESS;
+    mix.connect(limit);
     this.ctx = ctx;
     this.out = out;
-    this.noise = noise;
-    this.hush();
-    this.roll = { gain, filter };
+    this.mix = mix;
+    this.startRolling();
+    this.startAir();
   }
 
   setMuted(muted: boolean) {
     this.muted = muted;
-    if (this.ctx && this.out) this.out.gain.setTargetAtTime(muted ? 0 : 0.6, this.ctx.currentTime, 0.02);
+    if (this.ctx && this.out) this.out.gain.setTargetAtTime(muted ? 0 : 1, this.ctx.currentTime, 0.02);
+  }
+
+  /** The sound of the place: a market, the sea, the wind. */
+  setRoad(road: keyof typeof AIR) {
+    if (this.road === road) return;
+    this.road = road;
+    download(`air_${road}`).then((buffer) => {
+      if (this.road !== road) return;
+      this.roadAir = { road, buffer };
+      this.startAir();
+    }, this.shrug);
+  }
+
+  /** Repeats from `start` for `length` seconds. Half a second more is recorded, so the seam is never heard. */
+  private loop(buffer: AudioBuffer, start: number, length: number) {
+    if (!this.ctx || !this.mix) return null;
+    const source = this.ctx.createBufferSource();
+    source.buffer = buffer;
+    source.loop = true;
+    source.loopStart = start + 0.2;
+    source.loopEnd = start + 0.2 + length;
+    const gain = this.ctx.createGain();
+    gain.gain.value = 0;
+    source.connect(gain).connect(this.mix);
+    source.start(0, start + 0.2);
+    return { source, gain };
+  }
+
+  private startRolling() {
+    if (this.roll || !this.fx || this.gone) return;
+    const [start, length] = FX.roll;
+    this.roll = this.loop(this.fx.buffer, start + this.fx.shift, length - 0.5);
+  }
+
+  private startAir() {
+    if (!this.ctx || !this.roadAir || this.gone) return;
+    const { road, buffer } = this.roadAir;
+    if (this.air) {
+      this.air.gain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.3);
+      this.air.source.stop(this.ctx.currentTime + 1.5);
+    }
+    this.air = this.loop(buffer, 0, AIR[road]);
+    this.air?.gain.gain.setTargetAtTime(1, this.ctx.currentTime, 0.6);
   }
 
   /** `level` 0 is silent (in the air, paused); 1 is full rolling noise. */
   rolling(speed: number, level: number) {
     if (!this.ctx || !this.roll) return;
-    this.roll.filter.frequency.setTargetAtTime(250 + speed * 22, this.ctx.currentTime, 0.05);
-    this.roll.gain.gain.setTargetAtTime(level * 0.16, this.ctx.currentTime, 0.04);
-  }
-
-  private tone(freq: number, at: number, length: number, volume: number, type: OscillatorType, slideTo?: number) {
-    if (!this.ctx || !this.out) return;
-    const t = this.ctx.currentTime + at;
-    const osc = this.ctx.createOscillator();
-    const gain = this.ctx.createGain();
-    osc.type = type;
-    osc.frequency.setValueAtTime(freq, t);
-    if (slideTo) osc.frequency.exponentialRampToValueAtTime(slideTo, t + length);
-    gain.gain.setValueAtTime(0, t);
-    gain.gain.linearRampToValueAtTime(volume, t + 0.012);
-    gain.gain.setValueAtTime(volume, t + length * 0.6);
-    gain.gain.linearRampToValueAtTime(0, t + length);
-    osc.connect(gain).connect(this.out);
-    osc.start(t);
-    osc.stop(t + length + 0.02);
-  }
-
-  private burst(length: number, volume: number, from: number, to: number) {
-    if (!this.ctx || !this.out || !this.noise) return;
     const t = this.ctx.currentTime;
+    this.roll.source.playbackRate.setTargetAtTime(Math.min(1.7, 0.6 + speed * 0.024), t, 0.08);
+    this.roll.gain.gain.setTargetAtTime(level * Math.min(0.55, 0.16 + speed * 0.01), t, 0.04);
+  }
+
+  /** Plays part of a file of recordings. */
+  private cut({ buffer, shift }: Bank, [start, length]: readonly [number, number], { at = 0, volume = 1, rate = 1, side = 0 }: HitOptions) {
+    const to = this.mix;
+    if (!this.ctx || !to) return;
     const source = this.ctx.createBufferSource();
-    source.buffer = this.noise;
-    const filter = this.ctx.createBiquadFilter();
-    filter.type = "lowpass";
-    filter.frequency.setValueAtTime(from, t);
-    filter.frequency.exponentialRampToValueAtTime(to, t + length);
+    source.buffer = buffer;
+    source.playbackRate.value = rate;
     const gain = this.ctx.createGain();
-    gain.gain.setValueAtTime(volume, t);
-    gain.gain.exponentialRampToValueAtTime(0.001, t + length);
-    source.connect(filter).connect(gain).connect(this.out);
-    source.start(t);
-    source.stop(t + length);
+    gain.gain.value = volume;
+    source.connect(gain);
+    if (side && this.ctx.createStereoPanner) {
+      const pan = this.ctx.createStereoPanner();
+      pan.pan.value = Math.max(-0.85, Math.min(0.85, side));
+      gain.connect(pan).connect(to);
+    } else gain.connect(to);
+    source.start(this.ctx.currentTime + at, start + shift, length);
   }
 
-  /** A note with a wobble, for anything that should sound played rather than beeped. */
-  private play(freq: number, at: number, length: number, volume: number, {
-    type = "sawtooth", slideTo = freq, wobble = 5.5, depth = 0.012, bright = 2400, attack = 0.07,
-  }: { type?: OscillatorType; slideTo?: number; wobble?: number; depth?: number; bright?: number; attack?: number } = {}) {
-    if (!this.ctx || !this.stage) return;
-    const { ctx } = this;
-    const t = ctx.currentTime + at;
-    const osc = ctx.createOscillator();
-    osc.type = type;
-    osc.frequency.setValueAtTime(freq, t);
-    osc.frequency.exponentialRampToValueAtTime(slideTo, t + length);
-    const shake = ctx.createOscillator();
-    const by = ctx.createGain();
-    shake.frequency.value = wobble;
-    by.gain.value = freq * depth;
-    shake.connect(by).connect(osc.frequency);
-    const filter = ctx.createBiquadFilter();
-    filter.type = "lowpass";
-    filter.frequency.value = bright;
-    const gain = ctx.createGain();
-    gain.gain.setValueAtTime(0, t);
-    gain.gain.linearRampToValueAtTime(volume, t + attack);
-    gain.gain.setValueAtTime(volume, t + length * 0.7);
-    gain.gain.linearRampToValueAtTime(0, t + length);
-    osc.connect(filter).connect(gain).connect(this.stage);
-    for (const o of [osc, shake]) {
-      o.start(t);
-      o.stop(t + length + 0.02);
-    }
+  private hit(name: Fx, options: HitOptions = {}) {
+    if (this.fx) this.cut(this.fx, FX[name], options);
   }
 
-  /** The player's own song for flying, or null for none. */
-  setSong(clip: Clip | null) {
+  // Songs of the player's own -----------------------------------------------
+
+  setSong(slot: Slot, clip: Clip | null) {
     this.endSong();
-    this.song = null;
+    delete this.songs[slot];
     if (!clip || typeof AudioBuffer === "undefined") return;
     const buffer = new AudioBuffer({ length: clip.sides[0].length, numberOfChannels: clip.sides.length, sampleRate: clip.rate });
     clip.sides.forEach((side, i) => buffer.copyToChannel(side, i));
-    this.song = { buffer, gain: clip.gain };
+    this.songs[slot] = { buffer, gain: clip.gain * 0.75 };
   }
 
-  /** Off the ramp: starts the player's song. Returns false if they have not picked one. */
-  fly() {
-    if (!this.song || !this.ctx || !this.out) return false;
+  /** Starts the player's own song. Returns false if they have not picked one. */
+  sing(slot: Slot) {
+    const picked = this.songs[slot];
+    if (!picked || !this.ctx || !this.out) return false;
     this.endSong();
     const source = this.ctx.createBufferSource();
-    source.buffer = this.song.buffer;
+    source.buffer = picked.buffer;
     const gain = this.ctx.createGain();
     const t = this.ctx.currentTime;
     gain.gain.setValueAtTime(0, t);
-    gain.gain.linearRampToValueAtTime(this.song.gain, t + 0.06);
+    gain.gain.linearRampToValueAtTime(picked.gain, t + 0.06);
     source.connect(gain).connect(this.out);
     source.start();
-    const flight = { source, gain, since: t };
+    const song = { source, gain, level: picked.gain, slot, until: t + HEARD[slot] };
     source.onended = () => {
       gain.disconnect();
-      if (this.flight === flight) this.flight = null;
+      if (this.song !== song) return;
+      this.song = null;
+      this.duck(false);
     };
-    this.flight = flight;
+    this.song = song;
     return true;
   }
 
-  /** Back on the road: the song finishes its line, then fades. */
+  get singing() {
+    return this.song !== null;
+  }
+
+  /** The song finishes its line, then fades. */
   fadeSong() {
-    if (!this.flight || !this.ctx) return;
-    const { source, gain, since } = this.flight;
-    const t = Math.max(this.ctx.currentTime, since + HEARD);
+    if (!this.song || !this.ctx) return;
+    const { source, gain, until } = this.song;
+    const t = Math.max(this.ctx.currentTime, until);
     gain.gain.setTargetAtTime(0, t, 0.22);
     source.stop(t + 1.1);
   }
 
+  /** Another jump before the song has faded: it carries on. */
+  keepSong(slot: Slot) {
+    if (this.song?.slot !== slot || !this.ctx) return false;
+    const { source, gain } = this.song;
+    const t = this.ctx.currentTime;
+    gain.gain.cancelScheduledValues(t);
+    gain.gain.setTargetAtTime(this.song.level, t, 0.05);
+    source.stop(t + 60);
+    this.song.until = Math.max(this.song.until, t + 1);
+    return true;
+  }
+
+  /** The road goes quiet under a song. */
+  duck(on: boolean) {
+    if (this.ctx && this.mix) this.mix.gain.setTargetAtTime(on ? LOUDNESS * 0.12 : LOUDNESS, this.ctx.currentTime, on ? 0.05 : 0.35);
+  }
+
   /** Stops the song at once. */
   endSong() {
-    if (!this.flight || !this.ctx) return;
-    const { source, gain } = this.flight;
-    this.flight = null;
+    if (!this.song || !this.ctx) return;
+    const { source, gain } = this.song;
+    this.song = null;
     const t = this.ctx.currentTime;
     gain.gain.cancelScheduledValues(t);
     gain.gain.setTargetAtTime(0, t, 0.03);
     source.stop(t + 0.2);
   }
 
-  /** Cuts the funny sounds short. */
-  hush() {
-    this.endSong();
-    this.stage?.disconnect();
-    if (!this.ctx || !this.out) return;
-    this.stage = this.ctx.createGain();
-    this.stage.connect(this.out);
-  }
+  // The street ----------------------------------------------------------------
 
-  /** After a crash: a violin weeps, a trombone gives up, or nobody says a word. */
-  mourn(which = Math.floor(Math.random() * 3)) {
-    if (!this.funny) return;
-    this.hush();
-    const from = 0.45;
-    if (which === 0) {
-      const tune = [[659, 0, 0.55], [587, 0.5, 0.3], [523, 0.75, 0.3], [494, 1, 0.55], [415, 1.5, 0.45], [440, 1.9, 1.4]];
-      for (const [freq, at, length] of tune) {
-        this.play(freq, from + at, length, 0.28);
-        this.play(freq * 1.004, from + at, length, 0.15);
-      }
-      this.play(220, from, 1.55, 0.07, { bright: 900 });
-      this.play(165, from + 1.5, 0.45, 0.07, { bright: 900 });
-      this.play(220, from + 1.9, 1.4, 0.07, { bright: 900 });
-    } else if (which === 1) {
-      [311, 294, 277].forEach((freq, i) => this.play(freq, from + i * 0.42, 0.38, 0.34, { bright: 1000, depth: 0.004 }));
-      this.play(262, from + 1.26, 1.4, 0.36, { bright: 1000, slideTo: 233, wobble: 6.5, depth: 0.045 });
-    } else {
-      // The record stops, and then there are only crickets.
-      this.play(740, from, 0.4, 0.26, { slideTo: 55, wobble: 21, depth: 0.25, attack: 0.01 });
-      for (let i = 0; i < 4; i++) {
-        for (let k = 0; k < 3; k++) this.play(4300, from + 0.8 + i * 0.55 + k * 0.06, 0.045, 0.09, { type: "sine", bright: 9000, attack: 0.01 });
-      }
-    }
+  horn(kind: VehicleKind, side: number) {
+    this.hit(any(HORNS[kind]), { side, rate: about(1, 0.03) });
   }
-
-  /** Each push while speeding up is a step higher. `share` runs from 0 to 1. */
-  rev(share: number) {
-    if (!this.funny) return;
-    const freq = 196 * 2 ** (share * 1.5);
-    this.play(freq, 0, 0.09, 0.09, { type: "square", attack: 0.01, depth: 0 });
-    this.play(freq * 1.5, 0.08, 0.14, 0.09, { type: "square", attack: 0.01, depth: 0 });
-  }
-
-  /** Flat out: a dhol. */
-  dhol() {
-    if (!this.funny) return;
-    // Low side, high side, or both together.
-    [..."D.tDt.D.tDttDDD"].forEach((hit, i) => {
-      const at = i * 0.105;
-      if (hit === "D") this.play(150, at, 0.2, 0.36, { type: "sine", slideTo: 58, attack: 0.005, depth: 0 });
-      if (hit !== ".") this.play(hit === "D" ? 420 : 640, at, 0.05, 0.13, { type: "triangle", attack: 0.004, depth: 0 });
-    });
-  }
-
-  horn(kind: VehicleKind) {
-    const [low, high, length] = HORNS[kind];
-    this.tone(low, 0, length, 0.09, "sawtooth");
-    this.tone(high, 0, length, 0.07, "square");
+  /** Something going past close by. */
+  whoosh(kind: VehicleKind, side: number) {
+    this.hit(PASSING[kind], { side, rate: about(1) });
   }
   coin(streak: number) {
-    const base = 880 * Math.pow(2, Math.min(streak, 12) / 12);
-    this.tone(base, 0, 0.07, 0.12, "triangle");
-    this.tone(base * 1.5, 0.06, 0.13, 0.12, "triangle");
+    this.hit("coin3", { rate: 2 ** (Math.min(streak, 12) / 12), volume: 0.55 });
   }
-  jump() {
-    if (this.funny) {
-      // A spring.
-      this.play(240, 0, 0.42, 0.24, { type: "triangle", slideTo: 560, wobble: 24, depth: 0.22, attack: 0.01 });
-      return;
-    }
-    this.tone(260, 0, 0.2, 0.14, "sine", 620);
-  }
-  /** A shoe scraping back along the road. */
+  /** A shoe on the road. */
   push() {
-    this.burst(0.22, 0.3, 1500, 420);
-  }
-  /** Something big going past close by. */
-  whoosh(size: number) {
-    this.burst(0.28 + size * 0.2, 0.22 + size * 0.2, 1500 - size * 500, 160);
-  }
-  /** The world slowing down, and speeding up again. */
-  slow() {
-    this.tone(150, 0, 0.7, 0.2, "sine", 42);
-    this.burst(0.8, 0.22, 2400, 110);
-  }
-  thunder() {
-    this.burst(2, 0.6, 420, 45);
-    this.tone(62, 0, 1.5, 0.16, "triangle", 34);
-  }
-  /** A flock taking off. */
-  flutter() {
-    if (!this.ctx) return;
-    for (let i = 0; i < 9; i++) setTimeout(() => this.burst(0.05, 0.1, 2600 - i * 130, 700), i * 55 + Math.random() * 25);
-  }
-  /** Wheels sliding sideways. */
-  skid() {
-    this.burst(0.75, 0.42, 4200, 1300);
+    this.hit(any(["push1", "push2"]), { rate: about(1.05), volume: 1.2 });
   }
   /** Four wheels hitting the road. */
   land() {
-    this.burst(0.09, 0.5, 1800, 240);
-    this.tone(150, 0, 0.07, 0.16, "square", 90);
+    this.hit(any(["land1", "land2"]), { rate: about(1) });
   }
-  thrill() {
-    this.burst(0.3, 0.35, 3200, 300);
-    this.tone(660, 0, 0.09, 0.1, "square");
-    this.tone(990, 0.09, 0.14, 0.1, "square");
+  /** Wheels sliding sideways. */
+  skid() {
+    this.hit("slide", { rate: about(1), volume: 1.2 });
   }
-  turbo() {
-    this.burst(1.1, 0.75, 500, 5200);
-    this.tone(110, 0, 1, 0.16, "sawtooth", 520);
-  }
-  launch() {
-    this.burst(0.5, 0.4, 900, 3600);
-    this.tone(220, 0, 0.4, 0.14, "triangle", 880);
-  }
-  spin() {
-    // Not over the song.
-    if (this.flight) return;
-    this.tone(520, 0, 0.26, 0.1, "sine", 1180);
-  }
-  goal() {
-    [659, 784, 988, 1319].forEach((f, i) => this.tone(f, i * 0.09, 0.2, 0.13, "square"));
-  }
-  power() {
-    [523, 659, 784, 1047].forEach((f, i) => this.tone(f, i * 0.07, 0.12, 0.13, "triangle"));
+  thunder() {
+    this.hit(any(["thunder1", "thunder2"]), { rate: about(1) });
   }
   bump() {
-    this.burst(0.25, 0.6, 1400, 120);
+    this.hit("bump", { rate: about(1), volume: 1.2 });
   }
   crash() {
-    this.burst(0.7, 0.9, 2600, 80);
-    this.tone(170, 0, 0.5, 0.25, "sawtooth", 45);
+    this.hit(any(["crash1", "crash2", "crash3"]), { rate: about(1, 0.04) });
+  }
+  glass() {
+    this.hit("glass", { at: 0.06, volume: 0.8 });
   }
 
   dispose() {
+    this.gone = true;
+    if (typeof document !== "undefined") document.removeEventListener("visibilitychange", this.onVisibility);
     void this.ctx?.close();
     this.ctx = null;
   }

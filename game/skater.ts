@@ -4,7 +4,9 @@ import { clone } from "three/addons/utils/SkeletonUtils.js";
 import { BASE } from "./base.ts";
 import { DECK, buildBoard } from "./board.ts";
 import { Face, blow, humanise, looseHair } from "./human.ts";
-import type { Person, SkaterId } from "./skaters.ts";
+import { LOOKS, type Person, type SkaterId } from "./skaters.ts";
+import { growHair, loadHairdo, type Hairdo } from "./strands.ts";
+import { Expression, dress } from "./woman.ts";
 import type { Trick } from "./tricks.ts";
 
 /*
@@ -68,9 +70,11 @@ interface Body {
   feet: THREE.Object3D[];
   seat: THREE.Object3D;
   helmet: THREE.Object3D;
-  /** Loose strands, which a helmet presses flat. */
-  hair: THREE.Object3D;
-  face: Face;
+  /** Presses loose hair flat under a helmet. */
+  press: (on: boolean) => void;
+  face: Pick<Face, "update">;
+  /** Moves what blows in the wind. */
+  flutter: (time: number, wind: number) => void;
   board: THREE.Group;
 }
 
@@ -124,6 +128,7 @@ export class Skater {
   private wanted = "";
   private helmetOn = false;
   private clock = 0;
+  private gale = 0;
   /** Which way the board points, apart from any somersault. */
   private yaw = 0;
   /** How firmly the back hand holds the board. */
@@ -136,8 +141,11 @@ export class Skater {
   private readonly q = new THREE.Quaternion();
   private readonly v = new THREE.Vector3();
 
-  /** `guest` is another player: drawn a little more simply, and the wind on this player is not theirs. */
-  constructor(private readonly guest = false) {
+  /** A "guest" is another player: drawn a little more simply, and the wind on this player is not theirs. */
+  private readonly guest: boolean;
+
+  constructor(private readonly detail: Detail = "own") {
+    this.guest = detail === "guest";
     this.root.add(this.rig);
     this.rig.add(this.turn, this.deck);
     this.tail.position.set(0, 0.03, 0.4);
@@ -149,7 +157,7 @@ export class Skater {
     this.wanted = person.id;
     let loading = this.bodies.get(person.id);
     if (!loading) {
-      loading = loadBody(person, this.guest);
+      loading = loadBody(person, this.detail);
       this.bodies.set(person.id, loading);
       // Let a failed download be tried again.
       loading.catch(() => this.bodies.delete(person.id));
@@ -170,7 +178,7 @@ export class Skater {
     this.helmetOn = on;
     if (!this.body) return;
     this.body.helmet.visible = on;
-    this.body.hair.visible = !on;
+    this.body.press(on);
   }
 
   reset() {
@@ -314,6 +322,8 @@ export class Skater {
     const { turbo, flight, carve, brake } = m;
     this.clock += dt;
     if (!this.guest) blow(dt, m.wind);
+    this.gale += (m.wind - this.gale) * Math.min(1, dt * 3);
+    this.body.flutter(this.clock, Math.min(1, this.gale));
     this.body.face.update(dt, Math.min(1, m.push > 0 ? 0.5 : 0) + turbo * 0.6 + m.air * 0.5 + Math.abs(m.slide) * 0.6, -m.lateral - carve * 0.5);
     const flying = m.air > 0 || flight > 0;
     const tuck = Math.min(1, m.air * 1.6);
@@ -532,11 +542,7 @@ export class Skater {
 }
 
 /** How far loose hair stands out, and where loose cloth starts and ends, in centimetres. */
-const LOOSE: Record<SkaterId, { hair: number; loose: [number, number] }> = {
-  // Shorts, and long sleeves.
-  asha: { hair: 0.75, loose: [50, 56] },
-  // Bare arms.
-  riya: { hair: 0.6, loose: [12, 20] },
+const LOOSE: Partial<Record<SkaterId, { hair: number; loose: [number, number] }>> = {
   arjun: { hair: 1.15, loose: [12, 62] },
   // Under a cap.
   kabir: { hair: 0, loose: [12, 62] },
@@ -555,13 +561,31 @@ function loadPerson(id: SkaterId) {
   return loading;
 }
 
-async function loadBody(person: Person, guest: boolean): Promise<Body> {
-  const [original, board] = await Promise.all([loadPerson(person.id), buildBoard()]);
+const hairdos = new Map<SkaterId, Promise<Hairdo>>();
+function loadHair(id: SkaterId) {
+  let loading = hairdos.get(id);
+  if (!loading) {
+    loading = loadHairdo(`${BASE}/skaters/${id}.hair`);
+    hairdos.set(id, loading);
+    loading.catch(() => hairdos.delete(id));
+  }
+  return loading;
+}
+
+/** How many hairs are drawn: close up, on the player's own skater, and on other players. */
+export type Detail = "close" | "own" | "guest";
+const HAIRS: Record<Detail, [strands: number, points: number]> = { close: [14000, 18], own: [5000, 10], guest: [1800, 8] };
+
+async function loadBody(person: Person, detail: Detail): Promise<Body> {
+  const guest = detail === "guest";
+  const look = person.id in LOOKS ? LOOKS[person.id as keyof typeof LOOKS] : null;
+  const [original, board, hairdo] = await Promise.all([loadPerson(person.id), buildBoard(), look && loadHair(person.id)]);
   const scene = clone(original);
   scene.updateMatrixWorld(true);
+  const dressed = look && dress(scene, look);
   const curls: [THREE.Object3D, THREE.Quaternion][] = [];
   scene.traverse((o) => {
-    if (!(o instanceof THREE.Mesh)) return;
+    if (look || !(o instanceof THREE.Mesh)) return;
     o.castShadow = true;
     o.receiveShadow = true;
     // Its bounds are for the resting pose, so it could vanish near the edges.
@@ -640,15 +664,27 @@ async function loadBody(person: Person, guest: boolean): Promise<Body> {
   const helmet = wear("Head", skateHelmet(skull), skull.x, brow + 1, skull.z);
   helmet.visible = false;
 
-  const face = new Face(scene);
+  let flutter: Body["flutter"] = () => {};
+  let press: Body["press"] = (on) => { hair.visible = !on; };
+  const face = look ? new Expression(scene) : new Face(scene);
   let hair: THREE.Object3D = new THREE.Group();
   const skins: THREE.SkinnedMesh[] = [];
-  scene.traverse((o) => { if (o instanceof THREE.SkinnedMesh) skins.push(o); });
+  if (look && hairdo && dressed) {
+    const [strands, points] = HAIRS[detail];
+    const grown = growHair(hairdo, new THREE.Vector3(0, head.y + 5, head.z - 0.3), { strands, points, color: look.hair });
+    hair = wear("Head", grown.mesh, 0, 0, 0);
+    flutter = (time, wind) => {
+      grown.update(time, wind);
+      dressed.time.value = time;
+      dressed.wind.value = wind;
+    };
+    press = (on) => grown.coverFrom(on ? brow + 1 : 1e6, skull);
+  } else scene.traverse((o) => { if (o instanceof THREE.SkinnedMesh) skins.push(o); });
   for (const mesh of skins) {
     // The same places in the model's own axes, where z is up and the face looks towards -y.
     const joint = mesh.skeleton.bones.indexOf(bones.Head.bone as THREE.Bone);
     const own = new THREE.Vector3().setFromMatrixPosition(mesh.skeleton.boneInverses[joint].clone().invert());
-    const place = { head: own, brow: own.z + brow - head.y, ...LOOSE[person.id] };
+    const place = { head: own, brow: own.z + brow - head.y, hair: 0, loose: [12, 62] as [number, number], ...LOOSE[person.id] };
     const material = mesh.material as THREE.MeshStandardMaterial;
     if (material.name === "head" && !guest) {
       hair = looseHair(mesh, place);
@@ -667,7 +703,7 @@ async function loadBody(person: Person, guest: boolean): Promise<Body> {
   model.add(scene);
   model.scale.setScalar(SIZE);
   return {
-    model, bones, feet, seat, helmet, hair, face,
+    model, bones, feet, seat, helmet, press, face, flutter,
     legs, arms, board,
   };
 }

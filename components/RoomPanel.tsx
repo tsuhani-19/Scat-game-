@@ -8,21 +8,20 @@ import type { RoomView } from "@/game/room";
 
 const number = new Intl.NumberFormat("en-IN");
 
-/** The left half: who won, or how to invite people. */
-export function RoomLead({ view, race, map, onRoad, metres }: {
+/** The left half: who won, how to invite people, and who is here. */
+export function RoomLead({ view, race, metres }: {
   view: RoomView;
   /** The last race this player was in, or "" before the first. */
   race: string;
-  map: GameMap;
-  onRoad: (map: GameMap) => void;
   /** How far another player has come in the race that is still on. */
   metres: (id: string) => number;
 }) {
-  const leads = view.leader === view.me && view.me !== "";
+  const riders = [...view.riders];
+  const road = view.leader ? view.riders.get(view.leader)?.road : undefined;
   const results = useStandings(view, race, metres);
   const mine = results.find((r) => r.id === view.me);
   return (
-    <div className="lead room">
+    <div className="lobby">
       {mine ? (
         <>
           <h2>{mine.state !== "finished" ? "Out of time" : mine.place === 1 ? "You won" : `You came ${ordinal(mine.place)}`}</h2>
@@ -41,38 +40,10 @@ export function RoomLead({ view, race, map, onRoad, metres }: {
       ) : (
         <>
           <h2>Race your friends</h2>
-          <p>Send them this link. First to {number.format(RACE_LENGTH)} m wins, and a crash only costs you time.</p>
+          <p className="lead">Send them this link. First to {number.format(RACE_LENGTH)} m wins, and a crash only costs you time.</p>
         </>
       )}
       <Invite code={view.code} />
-      {leads ? <RoadPicker map={map} onPick={onRoad} /> : view.leader && (
-        <p className="road-note">
-          {view.riders.get(view.leader)?.name} picks the road: <strong>{map.name}</strong>
-        </p>
-      )}
-    </div>
-  );
-}
-
-/** The right half: who is here, who you are, and the start. */
-export function RoomAct({ view, race, picker, loading, onStart, onLeave }: {
-  view: RoomView;
-  race: string;
-  /** Where the player chooses their skater. */
-  picker: React.ReactNode;
-  /** Share of the road that has loaded, or null once it is ready. */
-  loading: number | null;
-  onStart: () => void;
-  onLeave: () => void;
-}) {
-  const leads = view.leader === view.me && view.me !== "";
-  const riders = [...view.riders];
-  const road = view.leader ? view.riders.get(view.leader)?.road : undefined;
-  const ready = riders.filter(([, r]) => road && canRace(r, road)).length;
-  const away = riders.some(([, r]) => r.phase === "racing");
-  const leader = view.leader ? view.riders.get(view.leader)?.name : "";
-  return (
-    <div className="act room">
       <ul className="riders" aria-label={`${riders.length} of ${MAX_PLAYERS} players`}>
         {riders.map(([id, r]) => (
           <li key={id}>
@@ -83,7 +54,36 @@ export function RoomAct({ view, race, picker, loading, onStart, onLeave }: {
         ))}
       </ul>
       <Trouble view={view} />
+    </div>
+  );
+}
+
+/** The right half: who you are, the road, and the start. */
+export function RoomAct({ view, race, map, onRoad, picker, loading, onStart }: {
+  view: RoomView;
+  race: string;
+  map: GameMap;
+  onRoad: (map: GameMap) => void;
+  /** Where the player chooses their skater. */
+  picker: React.ReactNode;
+  /** Share of the road that has loaded, or null once it is ready. */
+  loading: number | null;
+  onStart: () => void;
+}) {
+  const leads = view.leader === view.me && view.me !== "";
+  const riders = [...view.riders];
+  const road = view.leader ? view.riders.get(view.leader)?.road : undefined;
+  const ready = riders.filter(([, r]) => road && canRace(r, road)).length;
+  const away = riders.some(([, r]) => r.phase === "racing");
+  const leader = view.leader ? view.riders.get(view.leader)?.name : "";
+  return (
+    <div className="paper room">
       {picker}
+      {leads ? <RoadPicker map={map} onPick={onRoad} /> : view.leader && (
+        <p className="goal">
+          {leader} picks the road: <strong>{map.name}</strong>
+        </p>
+      )}
       {leads && (
         <GoButton onClick={onStart} busy={ready < 2 || loading !== null}>
           {loading !== null ? `Loading road, ${Math.round(loading * 100)}%` : race ? "Race again" : "Start race"}
@@ -94,9 +94,6 @@ export function RoomAct({ view, race, picker, loading, onStart, onLeave }: {
           {away ? "Waiting for the others to finish." : leads ? "Waiting for the others to load." : `Waiting for ${leader} to start the race.`}
         </p>
       )}
-      <button type="button" className="plain" onClick={onLeave}>
-        Leave room
-      </button>
     </div>
   );
 }

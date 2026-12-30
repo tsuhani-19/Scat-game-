@@ -1,114 +1,126 @@
 import type { CrashCause } from "./engine.ts";
 
 /*
- * What the skater blurts out, in Hindi. The device's own Hindi voice says it, so
- * there are no recordings to load or to need permission for. A caption shows the
- * same words, for devices without such a voice.
- *
- * To add a line, add a pair here. Please write your own: lines and tunes from
- * films belong to somebody.
+ * The jokes: which sticker is slapped on the screen, and its words. They make no
+ * sound. To add one, add it here, in your own words: film lines belong to somebody.
  */
 
-export type Moment = "crash" | "speed" | "turbo" | "ramp" | "cap" | "saved";
-/** What is said, and how the caption spells it. */
-export type Line = readonly [hindi: string, caption: string];
+export type Moment = "crash" | "speed" | "turbo" | "ramp" | "cap" | "saved" | "turn" | "close" | "trick" | "rich" | "win" | "lose";
 
-export const LINES: Record<Moment, readonly Line[]> = {
+/** The pictures in public/stickers. */
+export const STICKERS = [
+  "skull", "crying", "scream", "stone", "violin", "cricket", "goat", "clown", "dizzy", "melting", "zany", "ghost", "bus", "taxi", "camel",
+  "hot", "eyes", "cool", "rocket", "bolt", "plane", "star", "rooster", "butterfly", "helmet", "bandage", "pleading", "monocle", "boom",
+  "party", "rich", "laughing", "fire",
+] as const;
+export type Sticker = (typeof STICKERS)[number];
+
+export interface Meme {
+  sticker: Sticker;
+  text: string;
+  /** How often it comes up next to the others. 1 if left out. */
+  weight?: number;
+}
+
+export const MEMES: Record<Moment, readonly Meme[]> = {
   crash: [
-    ["मम्मी! ये क्या हो गया?", "Mummy! Yeh kya ho gaya?"],
-    ["मम्मी, मैंने किसी का क्या बिगाड़ा था?", "Mummy, maine kisi ka kya bigaada tha?"],
-    ["हे भगवान, मेरे साथ ही क्यों?", "Hey bhagwan, mere saath hi kyun?"],
-    ["अरे यार, नई जींस थी!", "Arre yaar, nayi jeans thi!"],
-    ["किसी ने देखा तो नहीं?", "Kisi ne dekha toh nahi?"],
+    { sticker: "skull", text: "FAAAAAH!", weight: 5 },
+    { sticker: "crying", text: "FAAAAAAAH!", weight: 3 },
+    { sticker: "scream", text: "FAAAH!", weight: 3 },
+    { sticker: "stone", text: "Bruh.", weight: 2 },
+    { sticker: "violin", text: "Aww..." },
+    { sticker: "cricket", text: "..." },
+    { sticker: "goat", text: "MEHHHH!" },
+    { sticker: "clown", text: "Booooo!" },
+    { sticker: "dizzy", text: "Bonk!" },
+    { sticker: "melting", text: "Oof!" },
+    { sticker: "zany", text: "Pfffft!" },
+    { sticker: "ghost", text: "Muhahaha!" },
   ],
   speed: [
-    ["हटो हटो, ब्रेक नहीं है!", "Hato hato, brake nahi hai!"],
-    ["आज तो चालान पक्का है!", "Aaj toh challan pakka hai!"],
-    ["पकड़ सको तो पकड़ लो!", "Pakad sako toh pakad lo!"],
+    { sticker: "hot", text: "Hato hato, brake nahi hai!" },
+    { sticker: "eyes", text: "Aaj toh challan pakka hai!" },
+    { sticker: "cool", text: "Pakad sako toh pakad lo!" },
+    { sticker: "fire", text: "Aag laga di!" },
   ],
   turbo: [
-    ["रॉकेट चालू!", "Rocket chaalu!"],
-    ["साइड प्लीज़, साइड!", "Side please, side!"],
+    { sticker: "rocket", text: "Rocket chaalu!" },
+    { sticker: "bolt", text: "Side please, side!" },
   ],
   ramp: [
-    ["मम्मी, देखो! हवाई जहाज़!", "Mummy, dekho! Hawai jahaaz!"],
-    ["अरे, ज़मीन कहाँ गई?", "Arre, zameen kahan gayi?"],
+    { sticker: "scream", text: "Arre, zameen kahan gayi?" },
+    { sticker: "plane", text: "Dekho dekho, hawai jahaaz!" },
+    { sticker: "star", text: "Woaaaah!" },
+    { sticker: "butterfly", text: "Udd gaye!" },
+    { sticker: "rooster", text: "Kukdoo koo!" },
   ],
   cap: [
-    ["सेफ्टी फर्स्ट, भाई!", "Safety first, bhai!"],
-    ["टोपी पहन ली, अब डर कैसा?", "Topi pehen li, ab darr kaisa?"],
+    { sticker: "cool", text: "Safety first, bhai!" },
+    { sticker: "helmet", text: "Topi pehen li, ab darr kaisa?" },
   ],
   saved: [
-    ["टोपी ने बचा लिया!", "Topi ne bacha liya!"],
-    ["बाल बाल बच गए!", "Baal baal bach gaye!"],
+    { sticker: "bandage", text: "Topi ne bacha liya!" },
+    { sticker: "pleading", text: "Baal baal bach gaye!" },
+  ],
+  turn: [
+    { sticker: "monocle", text: "Yeh kaun hai bhai? Kidhar se aa gaya?", weight: 2 },
+    { sticker: "boom", text: "Saamne dekho, saamne!" },
+    { sticker: "cool", text: "Left right, sab apna hai!" },
+    { sticker: "eyes", text: "Ooooh!" },
+  ],
+  close: [
+    { sticker: "scream", text: "Arre baap re!" },
+    { sticker: "eyes", text: "Itna paas?" },
+    { sticker: "laughing", text: "Missed me!" },
+  ],
+  trick: [
+    { sticker: "star", text: "Kya baat hai!" },
+    { sticker: "party", text: "Ek number!" },
+    { sticker: "fire", text: "Kamaal!" },
+  ],
+  win: [
+    { sticker: "party", text: "Jeet gaye! Mithai khilao!" },
+  ],
+  lose: [
+    { sticker: "pleading", text: "Agli baar pakka!" },
+  ],
+  rich: [
+    { sticker: "rich", text: "Ameer ho gaye!" },
   ],
 };
 
-/** Some vehicles have a line of their own. */
-export const CRASH_LINES: Partial<Record<CrashCause, Line>> = {
-  bus: ["टिकट लेना था, टक्कर नहीं!", "Ticket lena tha, takkar nahi!"],
-  auto: ["मीटर से चलो भैया, मेरे ऊपर से नहीं!", "Meter se chalo bhaiya, mere upar se nahi!"],
-  camel: ["ऊँट के मुँह में, मैं!", "Oont ke muh mein, main!"],
+/** Some vehicles have a joke of their own. */
+export const CRASH_MEMES: Partial<Record<CrashCause, Meme>> = {
+  bus: { sticker: "bus", text: "Ticket lena tha, takkar nahi!", weight: 4 },
+  auto: { sticker: "taxi", text: "Meter se chalo bhaiya, mere upar se nahi!", weight: 4 },
+  camel: { sticker: "camel", text: "Oont ke muh mein, main!", weight: 4 },
 };
 
-/** Seconds between lines. A crash never waits. */
-export const REST = 7;
+/** Seconds between jokes. These never wait. */
+export const REST = 6;
+const URGENT: readonly Moment[] = ["crash", "win", "lose"];
 
-/** Decides what to say, and when to keep quiet. */
+/** Decides which joke to make, and when to keep quiet. */
 export class Chooser {
   private last = -Infinity;
-  private readonly said = new Map<Moment, Line>();
+  private readonly made = new Map<Moment, Meme>();
   private readonly random: () => number;
 
   constructor(random: () => number = Math.random) {
     this.random = random;
   }
 
-  /** `now` is in seconds. Returns null if it is too soon to speak again. */
-  pick(moment: Moment, now: number, cause?: CrashCause): Line | null {
-    if (moment !== "crash" && now - this.last < REST) return null;
+  /** `now` is in seconds. Returns null if it is too soon for another. */
+  pick(moment: Moment, now: number, cause?: CrashCause): Meme | null {
+    if (!URGENT.includes(moment) && now - this.last < REST) return null;
     this.last = now;
-    const own = cause && CRASH_LINES[cause];
-    // Never the same line twice running.
-    const lines = [...LINES[moment], ...(own ? [own, own] : [])].filter((l) => l !== this.said.get(moment));
-    const line = lines[Math.floor(this.random() * lines.length)];
-    this.said.set(moment, line);
-    return line;
-  }
-}
-
-/** Says a line in the device's own Hindi voice, if it has one. */
-export class Voice {
-  private timer: ReturnType<typeof setTimeout> | undefined;
-  private primed = false;
-  private readonly synth = typeof speechSynthesis === "undefined" ? null : speechSynthesis;
-
-  /** Phones only let a page speak if it first did so during a tap. */
-  unlock() {
-    if (this.primed || !this.synth) return;
-    this.primed = true;
-    const blank = new SpeechSynthesisUtterance(" ");
-    blank.volume = 0;
-    this.synth.speak(blank);
-  }
-
-  say(text: string, wail: boolean, wait = 0) {
-    this.hush();
-    this.timer = setTimeout(() => {
-      // The list of voices arrives late in some browsers, so it is looked at each time.
-      const voice = this.synth?.getVoices().find((v) => /^hi\b/i.test(v.lang));
-      if (!this.synth || !voice) return;
-      const words = new SpeechSynthesisUtterance(text);
-      words.voice = voice;
-      words.lang = voice.lang;
-      words.pitch = wail ? 1.55 : 1.3;
-      words.rate = wail ? 0.95 : 1.2;
-      this.synth.speak(words);
-    }, wait * 1000);
-  }
-
-  hush() {
-    clearTimeout(this.timer);
-    this.synth?.cancel();
+    const own = moment === "crash" && cause ? CRASH_MEMES[cause] : undefined;
+    const all = own ? [...MEMES[moment], own] : MEMES[moment];
+    // Never the same one twice running, unless there is only one.
+    const fresh = all.length > 1 ? all.filter((m) => m !== this.made.get(moment)) : all;
+    let left = this.random() * fresh.reduce((sum, m) => sum + (m.weight ?? 1), 0);
+    const meme = fresh.find((m) => (left -= m.weight ?? 1) < 0) ?? fresh[fresh.length - 1];
+    this.made.set(moment, meme);
+    return meme;
   }
 }

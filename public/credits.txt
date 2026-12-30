@@ -85,3 +85,78 @@ Public domain (CC0) from Poly Haven, https://polyhaven.com
 People
   Skaters, riders and people on the pavement, and the way they walk and stand:
   Microsoft Rocketbox avatars and animations, MIT licence. See /skaters/LICENSE.txt
+  Asha and Riya: made with MakeHuman and MPFB (makehumancommunity.org), CC0.
+  Their skin and sweater are by MargaretToigo and their face shapes by Mika Suominen, CC0.
+  Their movements are still from Microsoft Rocketbox.
+
+Sounds
+  Public domain (CC0) recordings from the FSD50K collection, cut and mixed for
+  this game:
+  Footstep Drag Indoors .wav by abbahoot (freesound.org, sound 221650)
+  Car_horn_mid.wav by Adam_N (freesound.org, sound 164626)
+  Heavy rain.wav by BonnyOrbit (freesound.org, sound 380153)
+  Bang sound effect by Caitlin_100 (freesound.org, sound 398399)
+  Nissan Altima car horn honk (raw) by ChrisReierson (freesound.org, sound 433578)
+  Mumbai (Bombay) Street Sounds, Traffic by dafiles (freesound.org, sound 221639)
+  Semi Pass.wav by ecfike (freesound.org, sound 183488)
+  thunder 3 by greenvwbeetle (freesound.org, sound 240791)
+  Silver Quarter 3 by greenvwbeetle (freesound.org, sound 423339)
+  airhorn-short.wav by guitarguy1985 (freesound.org, sound 68999)
+  sea 01.wav by hmilleo (freesound.org, sound 425074)
+  Car Accident with Squeal and Crash by HoBoTrails (freesound.org, sound 426021)
+  J1_Car_Horn.mp3 by Iamgiorgio (freesound.org, sound 371833)
+  Howling Wind by Kodack (freesound.org, sound 256862)
+  auto horn honk close nice go offmic Gaza 2016.wav by kyles (freesound.org, sound 406164)
+  motorcycle real pass by fast Saravena, Colombia 2016.flac by kyles (freesound.org, sound 405019)
+  auto horn honk quick heads up thin nearby wet Gaza 2016.wav by kyles (freesound.org, sound 406170)
+  metal bang.mp3 by Link-Boy (freesound.org, sound 414848)
+  Forest Birds singing by Maxyspb (freesound.org, sound 427085)
+  Skateboard_Faky_Heel_Flip.wav by mbezzola (freesound.org, sound 105054)
+  Skateboard_Heel_Flip.wav by mbezzola (freesound.org, sound 105073)
+  Skateboard_Geraeusch_X.wav by mbezzola (freesound.org, sound 105064)
+  Bottle Smash by Roxis_Boy (freesound.org, sound 401619)
+  CarStartSkidCrash.wav by musicmasta1 (freesound.org, sound 131385)
+  Bus Passing.aif by olliehahn12 (freesound.org, sound 264309)
+  skateboard_ride.wav by PHetish (freesound.org, sound 398883)
+  PassingMoped01.wav by Pingel (freesound.org, sound 3185)
+  CRASH!.wav by reddagger (freesound.org, sound 249873)
+  Tires Squeaking.aif by RutgerMuller (freesound.org, sound 104026)
+  CAR PASSAGE - 1 by SamuelGremaud (freesound.org, sound 411841)
+  thunder1.aif by sophoclesarvanitis (freesound.org, sound 394071)
+  MEDIUM COWBELL OF GOD 020.wav by Suicidity (freesound.org, sound 90988)
+  Skateboard Jump.wav by tjandrasounds (freesound.org, sound 196705)
+  car horn 1 - 9.4.11.wav by toiletrolltube (freesound.org, sound 179860)
+  Thump; close.wav by TylerAM (freesound.org, sound 389665)
+  Song during jumps: "Paree Hoon Main" by Suneeta Rao. It is not part of the game. It is played from the video on her
+  own YouTube channel, https://www.youtube.com/watch?v=EmoEPIPe1sY
+
+Lettering
+  Gajraj One by Saurabh Sharma, Khand by Indian Type Foundry and Shrikhand by
+  Jonny Pinhorn, all under the SIL Open Font License 1.1,
+  https://openfontlicense.org
+
+Stickers
+  Fluent Emoji by Microsoft, with a white edge added.
+  https://github.com/microsoft/fluentui-emoji
+
+  MIT License
+
+  Copyright (c) Microsoft Corporation.
+
+  Permission is hereby granted, free of charge, to any person obtaining a copy
+  of this software and associated documentation files (the "Software"), to deal
+  in the Software without restriction, including without limitation the rights
+  to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+  copies of the Software, and to permit persons to whom the Software is
+  furnished to do so, subject to the following conditions:
+
+  The above copyright notice and this permission notice shall be included in all
+  copies or substantial portions of the Software.
+
+  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+  IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+  FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+  AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+  LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+  OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+  SOFTWARE.

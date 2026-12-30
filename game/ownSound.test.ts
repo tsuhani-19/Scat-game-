@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { CLIP, clock, cut, latest } from "./flight.ts";
+import { CLIP, clock, cut, latest } from "./ownSound.ts";
 
 const RATE = 1000;
 /** A minute in which every sample says when it is. */

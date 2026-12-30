@@ -1,13 +1,17 @@
 /*
- * The song a player picks for their flights. It comes from their own device
- * and is only ever played there: it is never uploaded, and the game ships with
+ * The music and sounds players bring themselves. They come from their own device
+ * and are only ever played there: nothing is uploaded, and the game ships with
  * no songs, because songs belong to somebody.
  */
 
+/** When a sound of the player's own can play. */
+export type Slot = "fly" | "turn" | "crash";
+export const SLOTS: readonly Slot[] = ["fly", "turn", "crash"];
+
 /** Seconds kept from the chosen moment on. Longer than any flight. */
 export const CLIP = 12;
-/** A flight is short, so the song goes on at least this long, to finish its line. */
-export const HEARD = 3.2;
+/** Flights and corners are short, so a song goes on at least this many seconds, to finish its line. */
+export const HEARD: Record<Slot, number> = { fly: 4.6, turn: 3.2, crash: 5 };
 /** Largest file worth reading, in bytes, and the longest song in seconds. Unpacked, a song takes about 20 MB a minute. */
 export const MOST = 60 * 1024 * 1024;
 export const LONGEST = 12 * 60;

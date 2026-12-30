@@ -50,17 +50,18 @@ that serves it from the top of a domain, such as Vercel, no settings are needed.
 - After a crash, jump or tap to skip straight to the score.
 - There are 22 goals, done one at a time.
 - A helmet saves you from one crash. A magnet pulls in coins.
-- Rename any of the four skaters on the start screen. The name shows in races and on the leaderboard.
-- The skater makes funny remarks in Hindi when they crash, go flat out, hit a ramp or find a helmet, and a violin weeps for
-  them. Pause the game to switch meme sounds off.
-- **Flying music** plays a song of your own whenever you fly off a ramp. Choose a file and the moment it starts from. It is
-  kept on your device and never uploaded, and the game itself ships with no songs.
+- **Let’s skate** leads to the skaters and the roads. Pick one of each there, and rename any of the four skaters. The name shows in races and on the leaderboard.
+- Every jump plays "Paree hoon main" from Suneeta Rao's own YouTube video, which shows in the corner while she sings. Jumps are
+  silent without an internet connection.
+- Stickers and funny lines pop up when you go flat out, take a corner, fly, or squeeze past a bus. Pause the game to switch them off.
+- **Your sounds** plays your own music or meme sounds when you jump, turn a corner or crash. Choose a file and the moment it
+  starts from. It is kept on your device and never uploaded, and the game itself ships with no songs.
 - **Coin leaderboard** ranks the most coins in one run, on any road. It is kept on each device, with a place for each skater.
   Friends' records are added when you meet in a room, because there is no server to keep one list for the whole world.
 
 ## Play with friends
 
-Press **Play with friends** and send the link. Up to six people can race, and the first to 1,500 m wins.
+Press **Race friends** and send the link. Up to six people can race, and the first to 1,500 m wins.
 
 - Whoever made the room picks the road and starts the race. If they leave, the person who has been there longest takes over.
 - Everyone meets the same traffic at the same distance. Vehicles are worked out separately on each computer, so another rider
@@ -89,7 +90,8 @@ There is no server. Browsers find each other through free public relays (the lis
 Each road keeps its own best score.
 
 To add one, describe it in `game/maps.ts`, build its scenery in `game/street.ts`, choose what you jump over in
-`game/props.ts`, and draw its disc in `components/RoadPicker.tsx`. `npm test` covers it if you add it to a
+`game/props.ts`, give it a colour in `app/globals.css` (search for `data-road`), and add its pictures to `public/poster`.
+`npm test` covers it if you add it to a
 `game/survive-*.test.ts` slice.
 
 ## Where things are
@@ -111,15 +113,22 @@ To add one, describe it in `game/maps.ts`, build its scenery in `game/street.ts`
 - `game/engine.ts`: the game loop, collisions, scoring and camera.
 - `game/vehicles.ts`, `street.ts`, `props.ts`: vehicles, scenery and things on the road. `game/scenery.ts` repeats scenery
   along the road, and `game/sky.ts` hangs the photographed skies.
-- `game/audio.ts`: synthesised sounds.
-- `game/memes.ts`: what the skater says, and when. The device's own Hindi voice says it, so there are no recordings. Add only
-  lines you wrote yourself.
-- `components/SkateGame.tsx`: menus, score display and controls.
+- `game/audio.ts`: plays the recordings in `public/sounds`. `game/soundBank.ts` lists where each one starts.
+  Everything in it is a real recording from the road.
+- `game/memes.ts`: the jokes, each with its sticker from `public/stickers`. Add only words that are yours or free to share.
+- `game/flightSong.ts`: which part of the song's video plays. `components/useFlightVideo.ts` runs the YouTube player. The song
+  belongs to somebody, so it may only come from there: YouTube asks for the video to be seen, uncovered, at 200 pixels or more.
+- `components/SkateGame.tsx`: which screen is showing, the score display and the controls. `components/Poster.tsx` is the painted
+  poster behind the menus, and `components/Panels.tsx` has the paper sheets and the card beside the road.
+- `public/poster/`: photographs taken inside the game. `<road>.webp` is the street, `<road>-<skater>.webp` the skater cut out in
+  that street's light, `thumb-<road>.webp` the road cards and `who-<skater>.webp` the portraits. They show the game as it
+  looked when they were taken, so a new vehicle or skater needs new ones.
+- `app/globals.css`: all the styles. Each road has its own paint colours.
 - `game/race.ts`: the rules of a race, and the checks on everything other players send. `game/room.ts` connects the
   players, and `game/rival.ts` draws them.
 - `components/useRaceRoom.ts`: ties a room to the game. `components/RoomPanel.tsx` is the room's screen.
-- `game/flight.ts`: cuts the part of a song that plays while flying. `components/songStore.ts` keeps it on the device, and
-  `components/FlightSongPanel.tsx` is where it is chosen.
+- `game/ownSound.ts`: cuts the part of a player's own sound that plays. `components/ownSoundStore.ts` keeps it on the device,
+  and `components/OwnSoundPanel.tsx` is where it is chosen.
 - `game/coins.ts`: the coin leaderboard. `components/usePlayer.ts` stores it with the skaters' names, and
   `components/CoinBoard.tsx` shows it.
 - `game/base.ts`: the folder the site is served from.
@@ -128,8 +137,13 @@ To add one, describe it in `game/maps.ts`, build its scenery in `game/street.ts`
 ## Credits
 
 The vehicles, buildings and some props are Creative Commons Attribution models, so **`public/credits.txt` must stay with the
-game**. It names every author, and the start screen links to it. Skies, ground textures and plants are public domain, from
+game**. It names every author, and the first screen links to it. Skies, ground textures and plants are public domain, from
 [Poly Haven](https://polyhaven.com).
 
-The skaters and the people on the pavement are from the [Microsoft Rocketbox Avatar Library](https://github.com/microsoft/Microsoft-Rocketbox), used
+The lettering is Gajraj One and Khand, both free fonts under the SIL Open Font License.
+
+Asha and Riya are made with [MakeHuman](http://www.makehumancommunity.org) and MPFB, whose parts are CC0. `tools/girl/` holds the Blender scripts
+that build their `.glb` and `.hair` files in `public/skaters/`.
+
+Kabir, Arjun, everyone's movements and the people on the pavement are from the [Microsoft Rocketbox Avatar Library](https://github.com/microsoft/Microsoft-Rocketbox), used
 under the MIT licence. Keep `public/skaters/LICENSE.txt` with them.

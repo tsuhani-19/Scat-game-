@@ -3,26 +3,41 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { CoinBoard } from "@/components/CoinBoard";
 import { Coffee } from "@/components/Coffee";
-import { FlightSongPanel } from "@/components/FlightSongPanel";
+import { FlightVideo } from "@/components/FlightVideo";
+import { GoalsSheet } from "@/components/GoalsSheet";
 import { GoButton } from "@/components/GoButton";
+import { HelpSheet } from "@/components/HelpSheet";
+import { Icon } from "@/components/Icon";
+import { MemeSticker, stickerFile, type Slapped } from "@/components/MemeSticker";
+import { OwnSoundPanel } from "@/components/OwnSoundPanel";
+import { Card } from "@/components/Panels";
+import { Poster } from "@/components/Poster";
 import { RoadPicker } from "@/components/RoadPicker";
 import { RoomAct, RoomLead } from "@/components/RoomPanel";
 import { SkaterPicker } from "@/components/SkaterPicker";
 import { load, save } from "@/components/storage";
+import { useFlightVideo } from "@/components/useFlightVideo";
+import { useOwnSound } from "@/components/useOwnSound";
 import { usePlayer } from "@/components/usePlayer";
-import { useFlightSong } from "@/components/useFlightSong";
 import { useRaceRoom } from "@/components/useRaceRoom";
 import { BASE } from "@/game/base";
 import type { CrashCause, Game, Hud, RaceHud, Result } from "@/game/engine";
 import { rowId } from "@/game/coins";
 import { GOALS } from "@/game/goals";
 import { MAPS, mapById, type GameMap, type MapId } from "@/game/maps";
+import { STICKERS } from "@/game/memes";
 import { RACE_LENGTH, ordinal } from "@/game/race";
 import { RaceRoom } from "@/game/room";
 import { SKATERS, skaterById, type Person } from "@/game/skaters";
 
+/** Sheets of paper that open on top of another screen. */
+const SHEETS = ["help", "goals", "board", "song"] as const;
+type SheetName = (typeof SHEETS)[number];
+/** Screens a sheet can be opened from. */
+type Under = "start" | "setup" | "paused" | "over";
 /** `aside` is the menu during a race, which carries on behind it. */
-type Screen = "loading" | "start" | "playing" | "paused" | "over" | "room" | "aside" | "board" | "song" | "unsupported" | "offline";
+type Screen = Under | SheetName | "loading" | "playing" | "room" | "aside" | "unsupported" | "offline";
+const isSheet = (screen: Screen): screen is SheetName => (SHEETS as readonly string[]).includes(screen);
 
 const BEST_KEY = "horn-ok-skate:best";
 const MAP_KEY = "horn-ok-skate:road";
@@ -93,16 +108,24 @@ export function SkateGame() {
   const [best, setBest] = useState(0);
   const [muted, setMuted] = useState(false);
   const [memes, setMemes] = useState(true);
-  /** What the skater just said. */
-  const [line, setLine] = useState<{ id: number; text: string } | null>(null);
+  /** The latest joke. */
+  const [meme, setMeme] = useState<Slapped | null>(null);
   /** Share of the chosen road that has loaded, or null once it is ready. */
   const [loading, setLoading] = useState<number | null>(0);
   const [trouble, setTrouble] = useState(false);
   const { device, typed, names, rename, board, record, meet } = usePlayer();
-  /** Where the leaderboard or the song screen was opened from. */
-  const [from, setFrom] = useState<"start" | "paused" | "over">("start");
+  /** What the open sheet lies on. */
+  const [from, setFrom] = useState<Under>("start");
   const [awake, setAwake] = useState(false);
-  const flight = useFlightSong(gameRef, awake);
+  const flying = useOwnSound("fly", gameRef, awake);
+  const turning = useOwnSound("turn", gameRef, awake);
+  const crashing = useOwnSound("crash", gameRef, awake);
+  const video = useFlightVideo(gameRef, muted);
+  const { prepare, onFlight } = video;
+  const flight = useRef(onFlight);
+  useEffect(() => {
+    flight.current = onFlight;
+  }, [onFlight]);
   const raceEnd = useRef<(time: number, metres: number) => void>(() => {});
   const bank = useRef<(coins: number) => void>(() => {});
 
@@ -111,10 +134,20 @@ export function SkateGame() {
     if (!canvas) return;
     let cancelled = false;
     let popId = 0;
-    let lineId = 0;
+    let memeId = 0;
+
+    // The menus are ready long before the road is.
+    const lastMap = mapById(load(MAP_KEY));
+    setMap(lastMap);
+    setPerson(skaterById(load(SKATER_KEY)));
+    setGoalsDone(Math.min(GOALS.length, Number(load(GOAL_KEY)) || 0));
+    setBest(loadBest(lastMap.id));
+    setMuted(load(MUTE_KEY) === "1");
+    setMemes(load(MEME_KEY) !== "0");
+    setScreen("start");
 
     (async () => {
-      const signFont = getComputedStyle(document.documentElement).getPropertyValue("--font-sign").trim() || "serif";
+      const signFont = getComputedStyle(document.documentElement).getPropertyValue("--font-shop").trim() || "serif";
       // Signs are painted onto canvases, so the font has to be there first.
       const [{ Game }] = await Promise.all([
         import("@/game/engine"),
@@ -122,15 +155,12 @@ export function SkateGame() {
       ]);
       if (cancelled) return;
 
-      const savedMap = mapById(load(MAP_KEY));
-      const savedPerson = skaterById(load(SKATER_KEY));
       let done = Math.min(GOALS.length, Number(load(GOAL_KEY)) || 0);
-      const savedMute = load(MUTE_KEY) === "1";
       const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
       const game = new Game(
         canvas,
         signFont,
-        savedMap,
+        mapById(load(MAP_KEY)),
         {
           onHud: (next) => {
             feed.current.latest = next;
@@ -140,11 +170,10 @@ export function SkateGame() {
             done++;
             save(GOAL_KEY, String(done));
             setGoalsDone(done);
-            game.cheer();
             setPop({ id: ++popId, text: "Goal done!", points: 0 });
           },
           onPop: (text, points) => setPop({ id: ++popId, text, points }),
-          onLine: (text) => setLine({ id: ++lineId, text }),
+          onMeme: (sticker, text, big) => setMeme({ id: ++memeId, sticker, text, big }),
           onOver: (r) => {
             const previous = loadBest(r.map);
             const record = r.score > previous;
@@ -160,6 +189,7 @@ export function SkateGame() {
             setTrouble(false);
           },
           onTrouble: () => setTrouble(true),
+          onFlight: (step) => flight.current(step),
           onRaceEnd: (time, metres, coins) => {
             setPop(null);
             bank.current(coins);
@@ -168,12 +198,11 @@ export function SkateGame() {
         },
         calm,
       );
-      game.setMuted(savedMute);
-      const savedMemes = load(MEME_KEY) !== "0";
-      game.setMemes(savedMemes);
+      game.setMuted(load(MUTE_KEY) === "1");
+      game.setMemes(load(MEME_KEY) !== "0");
       gameRef.current = game;
       try {
-        await game.setSkater(savedPerson);
+        await game.setSkater(skaterById(load(SKATER_KEY)));
       } catch (error) {
         console.error(error);
         if (!cancelled) setScreen("offline");
@@ -181,14 +210,9 @@ export function SkateGame() {
       }
       if (cancelled) return;
       if (process.env.NODE_ENV !== "production") Object.assign(window, { __game: game });
-      setMap(savedMap);
-      setPerson(savedPerson);
-      setGoalsDone(done);
-      setBest(loadBest(savedMap.id));
-      setMuted(savedMute);
-      setMemes(savedMemes);
-      setScreen("start");
       setAwake(true);
+      // Fetched now, so the first joke is not late.
+      for (const s of STICKERS) new Image().src = stickerFile(s);
     })().catch((error) => {
       console.error(error);
       if (!cancelled) setScreen("unsupported");
@@ -204,7 +228,7 @@ export function SkateGame() {
   const start = useCallback(() => {
     if (!gameRef.current?.start()) return;
     setPop(null);
-    setLine(null);
+    setMeme(null);
     setScreen("playing");
   }, []);
   const pick = useCallback((next: GameMap) => {
@@ -213,13 +237,17 @@ export function SkateGame() {
     setMap(next);
     setBest(loadBest(next.id));
   }, []);
-  const setMenuTop = useCallback((share: number) => gameRef.current?.setMenuTop(share), []);
+  const setFree = useCallback((across: number, down: number) => gameRef.current?.setFree(across, down), []);
   const pickSkater = useCallback((next: Person) => {
     setPerson(next);
     save(SKATER_KEY, next.id);
     gameRef.current?.setSkater(next).catch((error) => console.error(error));
   }, []);
-  const chooseRoad = useCallback(() => {
+  const toSetup = useCallback(() => {
+    gameRef.current?.showDemo();
+    setScreen("setup");
+  }, []);
+  const home = useCallback(() => {
     gameRef.current?.showDemo();
     setScreen("start");
   }, []);
@@ -287,13 +315,14 @@ export function SkateGame() {
       if ((e.code === "KeyP" || e.code === "Escape") && !e.repeat) {
         if (screen === "playing" && racing) stepAside();
         else if (screen === "aside") stepBack();
-        else if (screen === "board" || screen === "song") setScreen(from);
+        else if (isSheet(screen)) setScreen(from);
+        else if (screen === "setup") home();
         else if (screen === "playing") pause();
         else if (screen === "paused") resume();
         return;
       }
-      if (screen === "start" && (e.code === "ArrowLeft" || e.code === "ArrowRight")) {
-        // With a disc focused, the browser already moves between them.
+      if ((screen === "start" || screen === "setup") && (e.code === "ArrowLeft" || e.code === "ArrowRight")) {
+        // With a road or a skater focused, the browser already moves between them.
         if (e.target instanceof HTMLInputElement) return;
         const step = e.code === "ArrowLeft" ? -1 : 1;
         pick(MAPS[(MAPS.indexOf(map) + step + MAPS.length) % MAPS.length]);
@@ -350,7 +379,7 @@ export function SkateGame() {
       window.removeEventListener("blur", pause);
       document.removeEventListener("visibilitychange", onHide);
     };
-  }, [screen, map, pick, pause, resume, toggleMute, racing, stepAside, stepBack, from]);
+  }, [screen, map, pick, pause, resume, toggleMute, racing, stepAside, stepBack, from, home]);
 
   const turbo = () => gameRef.current?.turbo();
 
@@ -400,11 +429,32 @@ export function SkateGame() {
     <p className="goal">All {GOALS.length} goals done.</p>
   );
   const picker = <SkaterPicker person={person} onPick={pickSkater} names={typed} onRename={rename} />;
-  const visit = (next: "board" | "song", back: typeof from) => {
+  const visit = (next: SheetName, back: Under) => {
     setFrom(back);
     setScreen(next);
   };
+  const close = () => setScreen(from);
   const playing = screen === "playing";
+  const sheet = isSheet(screen);
+  /** The screen itself, or the one the open sheet lies on. */
+  const under = sheet ? from : screen;
+  const covered = !(playing || under === "paused" || under === "over" || under === "aside");
+  useEffect(() => gameRef.current?.cover(covered), [covered, awake]);
+
+  // The song's video is fetched while the player chooses a road, and tried out as the run begins.
+  const ownSong = flying.song !== null;
+  useEffect(() => {
+    if (ownSong) return;
+    if (screen === "setup" || screen === "room" || screen === "song") prepare();
+    else if (screen === "playing") prepare(true);
+  }, [screen, ownSong, prepare]);
+
+  const memeSwitch = (
+    <button type="button" role="switch" aria-checked={memes} className="switch" onClick={toggleMemes}>
+      Stickers
+      <span aria-hidden="true">{memes ? "On" : "Off"}</span>
+    </button>
+  );
   return (
     <main className="game">
       <canvas
@@ -423,205 +473,241 @@ export function SkateGame() {
         <ScoreBoard watch={watch} pop={pop} muted={muted} onMute={toggleMute} onPause={racing ? stepAside : pause} onTurbo={turbo} />
       )}
 
-      {line && (playing || screen === "over") && (
-        <p key={line.id} className="line" role="status">
-          {line.text}
-        </p>
-      )}
-
-      {!playing && (
-        <div className="tools corner">
-          {screen !== "loading" && screen !== "unsupported" && screen !== "offline" && <MuteButton muted={muted} onClick={toggleMute} />}
-        </div>
-      )}
-
-      {screen === "start" && (
-        <Tailgate key="start" best={best} onTop={setMenuTop}>
-          <div className="lead">
-            <h1>Horn OK Skate</h1>
-            <RoadPicker map={map} onPick={pick} />
+      {under === "loading" && (
+        <Poster map={map} person={person} quiet>
+          <div className="hero">
+            <Title />
           </div>
-          <div className="act">
-            {picker}
-            {trouble ? (
-              <>
-                <p role="alert">This road didn’t download. Check your internet connection.</p>
-                <GoButton onClick={() => pick(map)}>Try again</GoButton>
-              </>
-            ) : (
-              <GoButton onClick={start} busy={loading !== null}>
-                {loading === null ? "Start skating" : `Loading road, ${Math.round(loading * 100)}%`}
-              </GoButton>
-            )}
-            <div className="others">
-              {RaceRoom.possible() && (
-                <button type="button" className="friends" onClick={room.create}>
-                  Play with friends
-                </button>
-              )}
-              <button type="button" className="plain" onClick={() => visit("board", "start")}>
-                Coin leaderboard
+        </Poster>
+      )}
+
+      {under === "start" && (
+        <Poster map={map} person={person}>
+          <div className="home" inert={sheet}>
+            <nav className="bar">
+              <button type="button" onClick={() => visit("goals", "start")}>
+                <Icon name="goals" /> Goals
               </button>
-              <button type="button" className="plain" onClick={() => visit("song", "start")}>
-                Flying music
+              <button type="button" onClick={() => visit("help", "start")}>
+                <Icon name="help" /> How to play
               </button>
-              <Coffee />
+              <button type="button" onClick={() => visit("board", "start")}>
+                <Icon name="coins" /> Leaderboard
+              </button>
+              <button type="button" onClick={() => visit("song", "start")}>
+                <Icon name="sounds" /> Your sounds
+              </button>
+            </nav>
+            <div className="hero">
+              <Title />
+              <p className="tagline">Dodge the buses. Fly over the autos.</p>
+              <div className="cta">
+                <GoButton onClick={toSetup}>
+                  <Icon name="skate" /> Let’s skate
+                </GoButton>
+                {RaceRoom.possible() && (
+                  <button type="button" className="second friends" onClick={room.create} disabled={!awake}>
+                    <Icon name="friends" /> Race friends
+                  </button>
+                )}
+              </div>
             </div>
-            {goalLine}
-            <Controls />
-            <a className="credits" href={`${BASE}/credits.txt`} target="_blank" rel="noreferrer">
-              Model and photo credits
-            </a>
+            <footer className="foot">
+              <Coffee />
+              <a className="credits" href={`${BASE}/credits.txt`} target="_blank" rel="noreferrer">
+                Model, photo and sound credits
+              </a>
+            </footer>
           </div>
-        </Tailgate>
+        </Poster>
       )}
 
-      {screen === "room" && room.view && (
-        <Tailgate key="room" best={best} onTop={setMenuTop}>
-          <RoomLead view={room.view} race={room.race} map={map} onRoad={pick} metres={metres} />
-          <RoomAct
-            view={room.view}
-            race={room.race}
-            picker={picker}
-            loading={loading}
-            onStart={room.start}
-            onLeave={room.leave}
-          />
-        </Tailgate>
-      )}
-
-      {screen === "aside" && (
-        <Tailgate key="aside" best={best} onTop={setMenuTop}>
-          <div className="lead">
-            <h2>Still racing</h2>
-            <p>The others can’t wait, so your skater keeps going.</p>
-          </div>
-          <div className="act">
-            <GoButton onClick={stepBack}>Keep skating</GoButton>
-            <button type="button" className="plain" onClick={room.leave}>
-              Leave room
+      {under === "setup" && (
+        <Poster map={map} person={person} quiet>
+          <header className="top" inert={sheet}>
+            <button type="button" className="back" onClick={home}>
+              <Icon name="back" /> Back
             </button>
+          </header>
+          <div className="setup" inert={sheet}>
+            <section className="who-panel">
+              <h2>Who’s skating?</h2>
+              {picker}
+              <button type="button" className="goal-link" onClick={() => visit("goals", "setup")}>
+                {goalLine}
+              </button>
+            </section>
+            <section className="paper">
+              <h2>Which road?</h2>
+              <RoadPicker map={map} onPick={pick} />
+              <div className="row">
+                {memeSwitch}
+                <p className="plate">{best > 0 ? `Best ${number.format(best)}` : "No score yet"}</p>
+              </div>
+              {trouble ? (
+                <>
+                  <p role="alert">This road didn’t download. Check your internet connection.</p>
+                  <GoButton onClick={() => pick(map)}>Try again</GoButton>
+                </>
+              ) : (
+                <GoButton onClick={start} busy={loading !== null || !awake}>
+                  {loading === null && awake ? "Start skating" : `Loading road, ${Math.round((loading ?? 0) * 100)}%`}
+                </GoButton>
+              )}
+            </section>
           </div>
-        </Tailgate>
+        </Poster>
       )}
 
-      {screen === "board" && (
-        <Tailgate key="board" best={best} onTop={setMenuTop}>
-          <CoinBoard board={board} player={player} onBack={() => setScreen(from)} />
-        </Tailgate>
+      {under === "room" && room.view && (
+        <Poster map={map} person={person} quiet>
+          <header className="top">
+            <button type="button" className="back" onClick={room.leave}>
+              <Icon name="back" /> Leave room
+            </button>
+          </header>
+          <div className="setup">
+            <RoomLead view={room.view} race={room.race} metres={metres} />
+            <RoomAct view={room.view} race={room.race} map={map} onRoad={pick} picker={picker} loading={loading} onStart={room.start} />
+          </div>
+        </Poster>
       )}
 
-      {screen === "song" && (
-        <Tailgate key="song" best={best} onTop={setMenuTop}>
-          <FlightSongPanel flight={flight} muted={muted} onBack={() => setScreen(from)} />
-        </Tailgate>
+      {under === "aside" && (
+        <Card title="Still racing" onFree={setFree}>
+          <p>The others can’t wait, so your skater keeps going.</p>
+          <GoButton onClick={stepBack}>Keep skating</GoButton>
+          <button type="button" className="second" onClick={room.leave}>
+            Leave room
+          </button>
+        </Card>
       )}
 
       {screen === "paused" && (
-        <Tailgate key="paused" best={best} onTop={setMenuTop}>
-          <div className="lead">
-            <h2>Paused</h2>
-            {goalLine}
-            <Controls />
+        <Card title="Paused" onFree={setFree}>
+          {goalLine}
+          <GoButton onClick={resume}>Keep skating</GoButton>
+          <div className="pair">
+            <button type="button" className="second" onClick={start}>
+              Start over
+            </button>
+            <button type="button" className="second" onClick={toSetup}>
+              Change road
+            </button>
           </div>
-          <div className="act">
-            <GoButton onClick={resume}>Keep skating</GoButton>
-            <div className="others">
-              <button type="button" className="plain" onClick={start}>
-                Start over
-              </button>
-              <button type="button" className="plain" onClick={chooseRoad}>
-                Change road
-              </button>
-              <button type="button" className="plain" onClick={toggleMemes}>
-                Meme sounds: {memes ? "on" : "off"}
-              </button>
-              <button type="button" className="plain" onClick={() => visit("song", "paused")}>
-                Flying music
-              </button>
-            </div>
+          <div className="row">
+            {memeSwitch}
+            <button type="button" className="plain" onClick={() => visit("song", "paused")}>
+              Your sounds
+            </button>
+            <button type="button" className="plain" onClick={() => visit("help", "paused")}>
+              How to play
+            </button>
           </div>
-        </Tailgate>
+        </Card>
       )}
 
       {screen === "over" && result && (
-        <Tailgate key="over" best={best} onTop={setMenuTop}>
-          <div className="lead">
-            <h2>{crashCopy(result.cause, map).title}</h2>
-            <p>{crashCopy(result.cause, map).tip}</p>
-            {goalLine}
-          </div>
-          <div className="act">
-            <p className="final">
-              <strong>{number.format(result.score)}</strong>
-              {result.record ? ` points, your best on ${map.name}` : ` points on ${map.name}`}
+        <Card title={crashCopy(result.cause, map).title} onFree={setFree}>
+          <p className="final">
+            <strong>{number.format(result.score)}</strong>
+            {result.record ? ` points, your best on ${map.name}` : ` points on ${map.name}`}
+          </p>
+          <dl className="stats">
+            <div>
+              <dt>Distance</dt>
+              <dd>{number.format(result.stats.distance)} m</dd>
+            </div>
+            <div>
+              <dt>Top speed</dt>
+              <dd>{result.stats.topSpeed} km/h</dd>
+            </div>
+            <div>
+              <dt>Corners</dt>
+              <dd>{result.stats.turns}</dd>
+            </div>
+            <div>
+              <dt>Tricks</dt>
+              <dd>{result.stats.tricks}</dd>
+            </div>
+          </dl>
+          {result.stats.coins > 0 && (
+            <p className="haul">
+              <span className="coin-dot" aria-hidden="true" />
+              {number.format(result.stats.coins)} {result.stats.coins === 1 ? "coin" : "coins"}
+              {mine && result.stats.coins === mine.coins && `, your best. ${ordinal(board.indexOf(mine) + 1)} on the leaderboard`}
             </p>
-            {result.stats.coins > 0 && (
-              <p className="haul">
-                <span className="coin-dot" aria-hidden="true" />
-                {number.format(result.stats.coins)} {result.stats.coins === 1 ? "coin" : "coins"}
-                {mine && result.stats.coins === mine.coins && `, your best. ${ordinal(board.indexOf(mine) + 1)} on the leaderboard`}
-              </p>
-            )}
-            <dl className="stats">
-              <div>
-                <dt>Distance</dt>
-                <dd>{number.format(result.stats.distance)} m</dd>
-              </div>
-              <div>
-                <dt>Top speed</dt>
-                <dd>{result.stats.topSpeed} km/h</dd>
-              </div>
-              <div>
-                <dt>Corners</dt>
-                <dd>{result.stats.turns}</dd>
-              </div>
-              <div>
-                <dt>Tricks</dt>
-                <dd>{result.stats.tricks}</dd>
-              </div>
-            </dl>
-            <GoButton onClick={start}>Skate again</GoButton>
-            <div className="others">
-              <button type="button" className="plain" onClick={chooseRoad}>
-                Change road
-              </button>
-              <button type="button" className="plain" onClick={() => visit("board", "over")}>
-                Coin leaderboard
-              </button>
-              <button type="button" className="plain" onClick={() => visit("song", "over")}>
-                Flying music
-              </button>
-              <Coffee />
+          )}
+          <p className="tip">{crashCopy(result.cause, map).tip}</p>
+          {goalLine}
+          <GoButton onClick={start}>Skate again</GoButton>
+          <div className="pair">
+            <button type="button" className="second" onClick={toSetup}>
+              Change road
+            </button>
+            <button type="button" className="second" onClick={home}>
+              Home
+            </button>
+          </div>
+          <div className="row tight">
+            <button type="button" className="plain" onClick={() => visit("board", "over")}>
+              Leaderboard
+            </button>
+            <button type="button" className="plain" onClick={() => visit("song", "over")}>
+              Your sounds
+            </button>
+            <Coffee />
+          </div>
+        </Card>
+      )}
+
+      {under === "offline" && (
+        <Poster map={map} person={person}>
+          <div className="hero">
+            <Title />
+            <p className="tagline">Your skater didn’t download. Check your internet connection, then try again.</p>
+            <div className="cta">
+              <GoButton onClick={() => location.reload()}>Try again</GoButton>
             </div>
           </div>
-        </Tailgate>
+        </Poster>
       )}
 
-      {screen === "offline" && (
-        <Tailgate key="offline" best={0}>
-          <div className="lead">
-            <h1>Horn OK Skate</h1>
-            <p>Your skater didn’t download. Check your internet connection, then try again.</p>
-          </div>
-          <div className="act">
-            <GoButton onClick={() => location.reload()}>Try again</GoButton>
-          </div>
-        </Tailgate>
-      )}
-
-      {screen === "unsupported" && (
-        <Tailgate key="unsupported" best={0}>
-          <div className="lead">
-            <h1>Horn OK Skate</h1>
-            <p>
+      {under === "unsupported" && (
+        <Poster map={map} person={person}>
+          <div className="hero">
+            <Title />
+            <p className="tagline">
               This browser can’t draw 3D graphics. Turn on hardware acceleration in its settings, or open the game in
               another browser.
             </p>
           </div>
-        </Tailgate>
+        </Poster>
+      )}
+
+      {screen === "goals" && <GoalsSheet done={goalsDone} onClose={close} />}
+      {screen === "help" && <HelpSheet onClose={close} />}
+      {screen === "board" && <CoinBoard board={board} player={player} onBack={close} />}
+      {screen === "song" && <OwnSoundPanel sounds={{ fly: flying, turn: turning, crash: crashing }} muted={muted} video={video} onBack={close} />}
+      <FlightVideo box={video.box} shown={video.shown} over={screen === "song"} />
+
+      {meme && (playing || screen === "over" || screen === "room") && <MemeSticker key={meme.id} meme={meme} right={video.shown} />}
+
+      {!playing && under !== "unsupported" && under !== "offline" && (
+        <div className="tools corner">
+          <MuteButton muted={muted} onClick={toggleMute} />
+        </div>
       )}
     </main>
+  );
+}
+
+/** The name, painted like the back of a truck. */
+function Title() {
+  return (
+    <h1 className="title">
+      <span>Horn OK</span> <span>Skate</span>
+    </h1>
   );
 }
 
@@ -631,6 +717,10 @@ interface Pop {
   points: number;
 }
 type Show = (hud: Hud) => void;
+
+/** Three quarters of a circle, and the speed at the end of it in km/h. */
+const DIAL = "M20.300 79.700a42 42 0 1 1 59.400 0";
+const DIAL_TOP = 260;
 
 /** Everything shown over the road during a run. */
 function ScoreBoard({ watch, pop, muted, onMute, onPause, onTurbo }: {
@@ -668,10 +758,6 @@ function ScoreBoard({ watch, pop, muted, onMute, onPause, onTurbo }: {
           <span className="coin-dot" aria-hidden="true" />
           {hud.coins}
         </p>
-        <p className="perk speed" aria-label={`${hud.speed} kilometres an hour`}>
-          {hud.speed} km/h
-          <span className="meter" style={{ transform: `scaleX(${hud.pace})` }} />
-        </p>
         {hud.multiplier > 1 && (
           <p className="combo" aria-label={`Points times ${hud.multiplier}`}>
             ×{hud.multiplier}
@@ -689,9 +775,7 @@ function ScoreBoard({ watch, pop, muted, onMute, onPause, onTurbo }: {
       <div className="tools">
         <MuteButton muted={muted} onClick={onMute} />
         <button type="button" className="tool" onClick={onPause} aria-label={hud.race ? "Race menu" : "Pause"}>
-          <svg viewBox="0 0 24 24" aria-hidden="true">
-            <path d={hud.race ? "M5 6h14v2.600H5zM5 10.700h14v2.600H5zM5 15.400h14V18H5z" : "M7 5h4v14H7zM13 5h4v14h-4z"} fill="currentColor" />
-          </svg>
+          <Icon name={hud.race ? "menu" : "pause"} />
         </button>
       </div>
       <button
@@ -702,13 +786,19 @@ function ScoreBoard({ watch, pop, muted, onMute, onPause, onTurbo }: {
           e.preventDefault();
           onTurbo();
         }}
-        aria-label={hud.turbo ? "Turbo on" : hud.fuel >= 1 ? "Use turbo" : `Turbo ${Math.floor(hud.fuel * 100)}% full`}
+        aria-label={`${hud.speed} kilometres an hour. ${hud.turbo ? "Turbo on" : hud.fuel >= 1 ? "Use turbo" : `Turbo ${Math.floor(hud.fuel * 100)}% full`}`}
         tabIndex={-1}
       >
-        <span className="tank" style={{ transform: `scaleY(${hud.fuel})` }} />
-        <svg viewBox="0 0 24 24" aria-hidden="true">
-          <path d="M13.500 2 5 13.500h5.500L9.500 22 19 9.800h-6z" fill="currentColor" />
+        <span className="disc">
+          <span className="tank" style={{ transform: `scaleY(${hud.fuel})` }} />
+        </span>
+        <svg className="gauge" viewBox="0 0 100 100" aria-hidden="true">
+          <path d={DIAL} pathLength={1} />
+          <path d={DIAL} pathLength={1} className="now" style={{ strokeDashoffset: 1 - Math.min(1, hud.speed / DIAL_TOP) }} />
         </svg>
+        <span className="speed">{hud.speed}</span>
+        <small>km/h</small>
+        <Icon name="bolt" />
         <kbd>Shift</kbd>
       </button>
       {hud.turn && (
@@ -737,43 +827,6 @@ function Off({ race }: { race: RaceHud }) {
   return <p key={text} className="off" role="status">{text}</p>;
 }
 
-/** Every menu is painted on the back of a truck. */
-function Tailgate({
-  best,
-  onTop,
-  children,
-}: {
-  best: number;
-  /** Reports where the panel starts, as a share of the screen height. */
-  onTop?: (share: number) => void;
-  children: React.ReactNode;
-}) {
-  const ref = useRef<HTMLElement>(null);
-  useEffect(() => {
-    const panel = ref.current;
-    if (!panel || !onTop) return;
-    const report = () => onTop(1 - panel.offsetHeight / window.innerHeight);
-    const observer = new ResizeObserver(report);
-    observer.observe(panel);
-    window.addEventListener("resize", report);
-    return () => {
-      observer.disconnect();
-      window.removeEventListener("resize", report);
-    };
-  }, [onTop]);
-  return (
-    <section ref={ref} className="tailgate">
-      <div className="petals" aria-hidden="true" />
-      <div className="panel">{children}</div>
-      <div className="bumper">
-        <span className="lamp" aria-hidden="true" />
-        <p className="plate">{best > 0 ? `Best ${number.format(best)}` : "No best score here yet"}</p>
-        <span className="lamp" aria-hidden="true" />
-      </div>
-    </section>
-  );
-}
-
 function MuteButton({ muted, onClick }: { muted: boolean; onClick: () => void }) {
   return (
     <button type="button" className="tool" onClick={onClick} aria-label="Sound" aria-pressed={!muted}>
@@ -782,27 +835,5 @@ function MuteButton({ muted, onClick }: { muted: boolean; onClick: () => void })
         {muted ? <path d="m16 9.500 5 5m0-5-5 5" /> : <path d="M15.500 9.200a4 4 0 0 1 0 5.600M18 6.500a8 8 0 0 1 0 11" />}
       </svg>
     </button>
-  );
-}
-
-function Controls() {
-  return (
-    <>
-      <ul className="controls keys">
-        <li>
-          <kbd>←</kbd> <kbd>→</kbd> move and turn
-        </li>
-        <li>
-          <kbd>↑</kbd> push <kbd>↓</kbd> sit low and brake
-        </li>
-        <li>
-          <kbd>Space</kbd> jump, again in the air for a trick
-        </li>
-        <li>
-          <kbd>Shift</kbd> turbo
-        </li>
-      </ul>
-      <p className="controls swipes">Swipe to move and turn, up to jump, down to sit and brake. Tap to push, or to do a trick in the air.</p>
-    </>
   );
 }
